@@ -1,0 +1,40 @@
+name: Technical enabler
+description: A technical enabler (EN-xx)
+title: 'EN-00: '
+labels:
+  - enabler
+body:
+  - type: input
+    id: enabler
+    attributes:
+      label: Enabler ID
+      description: For example EN-04
+      placeholder: EN-04
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Outcome
+      description: What will exist in the repository when this enabler is done?
+    validations:
+      required: true
+  - type: input
+    id: points
+    attributes:
+      label: Story points
+      placeholder: '5'
+    validations:
+      required: true
+  - type: input
+    id: focal
+    attributes:
+      label: Focal person
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: How we will know it is done
+    validations:
+      required: true
