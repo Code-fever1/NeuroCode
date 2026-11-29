@@ -1,177 +1,390 @@
-import * as vscode from 'vscode';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { FormFieldInfo, RouteInfo, UiComponentInfo } from '../shared/types';
-import { isInComment, SCAN_EXCLUDE } from './ignore';
+import ts from 'typescript';
+import {
+  JsxOpeningElement,
+  JsxSelfClosingElement,
+  Node,
+  Project,
+  SourceFile,
+  SyntaxKind,
+} from 'ts-morph';
+import { ExtractedUnit, extractUnits } from './extractUnits';
+import { isSkippedPath, relativePosix, SKIP_DIRECTORIES } from './paths';
+import { firstSyntaxError } from './syntax';
 
-/**
- * Lightweight structural scanner for web frontends.
- * Uses targeted regex parsing of source files to extract routes, forms,
- * and interactive UI components without requiring a full AST build.
- */
-export class WebScanner {
-  constructor(private readonly workspaceRoot: string) {}
+export type RouteKind = 'app-router' | 'pages-router' | 'react-router';
 
-  async scan(framework?: string): Promise<{
-    routes: RouteInfo[];
-    forms: FormFieldInfo[];
-    components: UiComponentInfo[];
-    framework?: string;
-  }> {
-    const [routes, pageRoutes, forms, components] = await Promise.all([
-      this.findRoutes(framework),
-      this.findPageFiles(),
-      this.findForms(),
-      this.findComponents(framework),
-    ]);
-    return { routes: dedupeRoutes([...routes, ...pageRoutes]), forms, components, framework };
-  }
+export interface WebRoute {
+  kind: RouteKind;
+  path: string;
+  file: string;
+  line: number;
+  dynamic: boolean;
+}
 
-  private async findRoutes(_framework?: string): Promise<RouteInfo[]> {
-    const routes: RouteInfo[] = [];
-    const files = await this.sourceFiles();
+export interface FormField {
+  name?: string;
+  type: string;
+  label?: string;
+  required: boolean;
+  min?: string;
+  max?: string;
+  minLength?: string;
+  maxLength?: string;
+  pattern?: string;
+  file: string;
+  line: number;
+}
 
-    for (const file of files) {
-      const text = await this.read(file);
-      if (!text) continue;
+export interface WebForm {
+  file: string;
+  line: number;
+  fields: FormField[];
+}
 
-      const isTsx = /\.(tsx|jsx)$/.test(file);
-      if (isTsx) {
-        // React Router <Route path="..."> and object-style { path: '...' } routes
-        const routeRe = /<Route[^>]*\bpath=["']([^"']+)["'][^>]*>/g;
-        let m: RegExpExecArray | null;
-        while ((m = routeRe.exec(text))) {
-          if (isInComment(text, m.index)) continue;
-          routes.push({ method: 'PAGE', path: m[1], file, line: this.lineAt(text, m.index) });
-        }
-        const objRe = /\bpath\s*:\s*["']([^"']+)["']\s*,?[^}]*\belement\s*:/g;
-        while ((m = objRe.exec(text))) {
-          if (isInComment(text, m.index)) continue;
-          routes.push({ method: 'PAGE', path: m[1], file, line: this.lineAt(text, m.index) });
-        }
-      }
-    }
+export interface NavElement {
+  kind: 'link' | 'button';
+  text?: string;
+  target?: string;
+  file: string;
+  line: number;
+}
 
-    return routes;
-  }
+export interface SkippedFile {
+  file: string;
+  line: number;
+  message: string;
+}
 
-  private async findForms(): Promise<FormFieldInfo[]> {
-    const forms: FormFieldInfo[] = [];
-    const files = await this.sourceFiles();
+export interface Inventory {
+  version: 1;
+  routes: WebRoute[];
+  forms: WebForm[];
+  navigation: NavElement[];
+  units: ExtractedUnit[];
+  skipped: SkippedFile[];
+}
 
-    for (const file of files) {
-      const text = await this.read(file);
-      if (!text) continue;
+const SOURCE_FILE = /\.(tsx|ts|jsx|js)$/;
+const PAGE_FILE = /^page\.(tsx|ts|jsx|js)$/;
 
-      const inputRe = /<(input|select|textarea)([^>]*)\/?>/g;
-      let m: RegExpExecArray | null;
-      while ((m = inputRe.exec(text))) {
-        const attrs = m[2];
-        const name = /name=["']([^"']+)["']/.exec(attrs)?.[1];
-        const type = /type=["']([^"']+)["']/.exec(attrs)?.[1] ?? m[1];
-        const required = /\brequired\b/.test(attrs);
-        if (name && !isInComment(text, m.index)) {
-          forms.push({ name, type, required, file, line: this.lineAt(text, m.index) });
-        }
-      }
-    }
+/** Scans a React or Next.js project for routes, forms, navigation and exported units. */
+export function scanWebProject(workspaceRoot: string): Inventory {
+  return scanSourceFiles(workspaceRoot, listSourceFiles(workspaceRoot));
+}
 
-    return forms;
-  }
+export function scanSourceFiles(workspaceRoot: string, files: readonly string[]): Inventory {
+  const routes: WebRoute[] = [];
+  const forms: WebForm[] = [];
+  const navigation: NavElement[] = [];
+  const units: ExtractedUnit[] = [];
+  const skipped: SkippedFile[] = [];
+  const project = new Project({
+    skipAddingFilesFromTsConfig: true,
+    compilerOptions: {
+      allowJs: true,
+      jsx: ts.JsxEmit.ReactJSX,
+      target: ts.ScriptTarget.ESNext,
+      strict: false,
+    },
+  });
 
-  private async findComponents(framework?: string): Promise<UiComponentInfo[]> {
-    const components: UiComponentInfo[] = [];
-    const files = await this.sourceFiles();
-
-    for (const file of files) {
-      const text = await this.read(file);
-      if (!text) continue;
-      const isTsx = /\.(tsx|jsx)$/.test(file);
-      if (!isTsx) continue;
-
-      const name = path.basename(file).replace(/\.(tsx|jsx)$/, '');
-      const interactiveElements = (text.match(/<button|onClick|onSubmit|onChange|href=/g) ?? []).length;
-      if (interactiveElements > 0) {
-        components.push({ name, path: file, interactiveElements });
-      }
-    }
-
-    // React components are defined as functions/components; also scan for
-    // framework-specific entry configs (e.g. Astro pages).
-    if (framework === 'astro') {
-      const pages = await this.files('src/pages/**/*.astro');
-      for (const p of pages) {
-        components.push({ name: p, path: p, interactiveElements: 1 });
-      }
-    }
-
-    return components;
-  }
-
-  private async sourceFiles(): Promise<string[]> {
-    return this.files('**/*.{ts,tsx,js,jsx,vue,svelte,astro,html}');
-  }
-
-  private async findPageFiles(): Promise<RouteInfo[]> {
-    const routes: RouteInfo[] = [];
-    const files = await this.files('**/{app,pages,src/app,src/pages}/**/*.{tsx,jsx,vue,html}');
-    for (const file of files) {
-      const rel = path.relative(this.workspaceRoot, file).replace(/\\/g, '/');
-      const routePath = routeFromPageFile(rel);
-      if (!routePath) continue;
-      routes.push({ method: 'PAGE', path: routePath, file, line: 1 });
-    }
-    return routes;
-  }
-
-  private async files(glob: string): Promise<string[]> {
-    const uris = await vscode.workspace.findFiles(glob, SCAN_EXCLUDE, 2000);
-    return uris.map((u) => u.fsPath).filter((p) => !p.includes('/node_modules/') && !p.includes('/dist/'));
-  }
-
-  private async read(file: string): Promise<string | undefined> {
+  for (const full of files) {
+    const file = relativePosix(workspaceRoot, full);
+    if (isSkippedPath(file) || !SOURCE_FILE.test(file) || file.endsWith('.d.ts')) continue;
+    let text: string;
     try {
-      const bytes = await vscode.workspace.fs.readFile(vscode.Uri.file(file));
-      return Buffer.from(bytes).toString('utf8');
+      text = fs.readFileSync(full, 'utf8');
     } catch {
-      return undefined;
+      skipped.push({ file, line: 1, message: 'File could not be read.' });
+      continue;
+    }
+    const syntax = firstSyntaxError(full, text);
+    if (syntax) {
+      skipped.push({ file, line: syntax.line, message: syntax.message });
+      continue;
+    }
+
+    const appRoute = routeFromAppPage(file);
+    if (appRoute) {
+      routes.push({ kind: 'app-router', file, line: 1, ...appRoute });
+    }
+    const pagesRoute = routeFromPagesFile(file);
+    if (pagesRoute) {
+      routes.push({ kind: 'pages-router', file, line: 1, ...pagesRoute });
+    }
+
+    const sourceFile = project.createSourceFile(full, text, { overwrite: true });
+    const line = exportedLine(sourceFile);
+    for (const route of routes) {
+      if (route.file === file && route.line === 1 && line) route.line = line;
+    }
+    routes.push(...extractReactRouterRoutes(sourceFile, file));
+    forms.push(...extractForms(sourceFile, file));
+    navigation.push(...extractNavigation(sourceFile, file));
+    units.push(...extractUnits(sourceFile, file));
+  }
+
+  return sortInventory({ version: 1, routes, forms, navigation, units, skipped });
+}
+
+export function emptyInventory(): Inventory {
+  return { version: 1, routes: [], forms: [], navigation: [], units: [], skipped: [] };
+}
+
+export function routeFromAppPage(
+  filePosix: string,
+): { path: string; dynamic: boolean } | undefined {
+  const parts = filePosix.split('/');
+  const appIndex = parts.lastIndexOf('app');
+  const pagesIndex = parts.lastIndexOf('pages');
+  if (appIndex === -1) return undefined;
+  if (pagesIndex !== -1 && pagesIndex < appIndex) return undefined;
+  if (!PAGE_FILE.test(parts[parts.length - 1] ?? '')) return undefined;
+  const segments = parts.slice(appIndex + 1, -1).filter((segment) => {
+    if (segment.startsWith('@')) return false;
+    if (segment.startsWith('(') && segment.endsWith(')')) return false;
+    return true;
+  });
+  return {
+    path: segments.length === 0 ? '/' : `/${segments.join('/')}`,
+    dynamic: segments.some((segment) => segment.includes('[')),
+  };
+}
+
+export function routeFromPagesFile(
+  filePosix: string,
+): { path: string; dynamic: boolean } | undefined {
+  const parts = filePosix.split('/');
+  const pagesIndex = parts.lastIndexOf('pages');
+  const appIndex = parts.lastIndexOf('app');
+  if (pagesIndex === -1) return undefined;
+  if (appIndex !== -1 && appIndex < pagesIndex) return undefined;
+  const fileName = parts[parts.length - 1] ?? '';
+  if (!SOURCE_FILE.test(fileName) || fileName.startsWith('_')) return undefined;
+  const after = parts.slice(pagesIndex + 1);
+  if (after[0] === 'api' || fileName === 'middleware.ts' || fileName === 'middleware.js') {
+    return undefined;
+  }
+  const base = fileName.replace(SOURCE_FILE, '');
+  if (base.startsWith('_')) return undefined;
+  const segments = [...after.slice(0, -1), base];
+  if (segments[segments.length - 1] === 'index') segments.pop();
+  return {
+    path: segments.length === 0 ? '/' : `/${segments.join('/')}`,
+    dynamic: segments.some((segment) => segment.includes('[')),
+  };
+}
+
+export function listSourceFiles(workspaceRoot: string): string[] {
+  const files: string[] = [];
+  walk(workspaceRoot, workspaceRoot, files);
+  return files.sort();
+}
+
+function walk(root: string, dir: string, files: string[]): void {
+  let entries: fs.Dirent[] = [];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (SKIP_DIRECTORIES.has(entry.name)) continue;
+    const full = path.join(dir, entry.name);
+    const relative = relativePosix(root, full);
+    if (isSkippedPath(relative)) continue;
+    if (entry.isDirectory()) walk(root, full, files);
+    else if (entry.isFile() && SOURCE_FILE.test(entry.name) && !entry.name.endsWith('.d.ts')) {
+      files.push(full);
     }
   }
-
-  private lineAt(text: string, index: number): number {
-    return text.slice(0, index).split('\n').length;
-  }
 }
 
-function dedupeRoutes(routes: RouteInfo[]): RouteInfo[] {
-  const seen = new Set<string>();
-  const out: RouteInfo[] = [];
-  for (const route of routes) {
-    const key = `${route.path} ${route.file}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(route);
+function exportedLine(sourceFile: SourceFile): number | undefined {
+  for (const statement of sourceFile.getStatements()) {
+    if (Node.isFunctionDeclaration(statement) && statement.isExported()) {
+      return statement.getStartLineNumber();
+    }
+    if (Node.isVariableStatement(statement) && statement.isExported()) {
+      return statement.getStartLineNumber();
+    }
+    if (Node.isExportAssignment(statement)) return statement.getStartLineNumber();
   }
-  return out;
+  return undefined;
 }
 
-/** Maps a Next.js app-router or pages-router file to a URL path. */
-function routeFromPageFile(rel: string): string | undefined {
-  const app = rel.match(/(?:^|\/)app\/(.*)$/);
-  if (app) {
-    const rest = app[1];
-    if (!/(^|\/)page\.(tsx|jsx|vue)$/.test(rest)) return undefined;
-    let route = rest.replace(/(^|\/)page\.(tsx|jsx|vue)$/, '');
-    route = route.replace(/\/\([^/]+\)/g, '').replace(/\/$/, '');
-    return route === '' ? '/' : `/${route}`;
-  }
+type JsxOpen = JsxOpeningElement | JsxSelfClosingElement;
 
-  const pages = rel.match(/(?:^|\/)pages\/(.*)$/);
-  if (!pages) return undefined;
-  let rest = pages[1];
-  if (rest.startsWith('api/') || rest.startsWith('_app.') || rest.startsWith('_document.')) return undefined;
-  rest = rest.replace(/\.(tsx|jsx|vue|html)$/, '');
-  if (rest === 'index') return '/';
-  rest = rest.replace(/\/index$/, '');
-  rest = rest.replace(/\[\.\.\.([^\]]+)\]/g, ':$1').replace(/\[([^\]]+)\]/g, ':$1');
-  return `/${rest}`;
+function extractReactRouterRoutes(sourceFile: SourceFile, file: string): WebRoute[] {
+  if (!sourceFile.getFullText().includes('react-router')) return [];
+  const routes: WebRoute[] = [];
+  for (const node of jsxOpens(sourceFile)) {
+    if (node.getTagNameNode().getText() !== 'Route') continue;
+    const routePath = attributeValue(node, 'path');
+    if (!routePath || routePath === 'true') continue;
+    const normalised = routePath.startsWith('/') ? routePath : `/${routePath}`;
+    routes.push({
+      kind: 'react-router',
+      path: normalised,
+      file,
+      line: node.getStartLineNumber(),
+      dynamic: normalised.includes(':') || normalised.includes('['),
+    });
+  }
+  return routes;
+}
+
+function extractForms(sourceFile: SourceFile, file: string): WebForm[] {
+  const forms: WebForm[] = [];
+  for (const element of sourceFile.getDescendantsOfKind(SyntaxKind.JsxElement)) {
+    if (element.getOpeningElement().getTagNameNode().getText() !== 'form') continue;
+    const fields: FormField[] = [];
+    for (const node of jsxOpens(element)) {
+      const tag = node.getTagNameNode().getText();
+      if (tag !== 'input' && tag !== 'select' && tag !== 'textarea') continue;
+      const declaredType = attributeValue(node, 'type');
+      const type =
+        tag === 'input' ? (declaredType && declaredType !== 'true' ? declaredType : 'text') : tag;
+      const label = labelFor(node, sourceFile);
+      const field: FormField = {
+        name: clean(attributeValue(node, 'name')),
+        type,
+        required: isRequired(node),
+        file,
+        line: node.getStartLineNumber(),
+      };
+      if (label) field.label = label;
+      assignOptional(field, 'min', attributeValue(node, 'min'));
+      assignOptional(field, 'max', attributeValue(node, 'max'));
+      assignOptional(field, 'minLength', attributeValue(node, 'minLength'));
+      assignOptional(field, 'maxLength', attributeValue(node, 'maxLength'));
+      assignOptional(field, 'pattern', attributeValue(node, 'pattern'));
+      fields.push(field);
+    }
+    forms.push({ file, line: element.getStartLineNumber(), fields });
+  }
+  return forms;
+}
+
+function extractNavigation(sourceFile: SourceFile, file: string): NavElement[] {
+  const items: NavElement[] = [];
+  for (const node of jsxOpens(sourceFile)) {
+    const tag = node.getTagNameNode().getText();
+    let kind: NavElement['kind'] | undefined;
+    let target: string | undefined;
+    if (tag === 'a') {
+      kind = 'link';
+      target = clean(attributeValue(node, 'href'));
+    } else if (tag === 'Link') {
+      kind = 'link';
+      target = clean(attributeValue(node, 'href') ?? attributeValue(node, 'to'));
+    } else if (tag === 'button') {
+      kind = 'button';
+    }
+    if (!kind) continue;
+    const text = elementText(node);
+    items.push({ kind, text, target, file, line: node.getStartLineNumber() });
+  }
+  return items;
+}
+
+function jsxOpens(node: Node): JsxOpen[] {
+  return [
+    ...node.getDescendantsOfKind(SyntaxKind.JsxSelfClosingElement),
+    ...node.getDescendantsOfKind(SyntaxKind.JsxOpeningElement),
+  ];
+}
+
+function attributeValue(open: JsxOpen, name: string): string | undefined {
+  const attribute = open.getAttribute(name);
+  if (!attribute || !Node.isJsxAttribute(attribute)) return undefined;
+  const initializer = attribute.getInitializer();
+  if (!initializer) return 'true';
+  if (Node.isStringLiteral(initializer)) return initializer.getLiteralValue();
+  if (Node.isJsxExpression(initializer)) {
+    const expression = initializer.getExpression();
+    if (!expression) return undefined;
+    if (Node.isStringLiteral(expression)) return expression.getLiteralValue();
+    if (Node.isNumericLiteral(expression)) return expression.getLiteralText();
+    if (expression.getKind() === SyntaxKind.TrueKeyword) return 'true';
+    if (expression.getKind() === SyntaxKind.FalseKeyword) return 'false';
+    return expression.getText();
+  }
+  return undefined;
+}
+
+function isRequired(open: JsxOpen): boolean {
+  const value = attributeValue(open, 'required');
+  return value !== undefined && value !== 'false';
+}
+
+function labelFor(open: JsxOpen, sourceFile: SourceFile): string | undefined {
+  const aria = clean(attributeValue(open, 'aria-label'));
+  if (aria) return aria;
+  let parent: Node | undefined = open.getParent();
+  while (parent) {
+    if (
+      Node.isJsxElement(parent) &&
+      parent.getOpeningElement().getTagNameNode().getText() === 'label'
+    ) {
+      const text = directJsxText(parent);
+      if (text) return text;
+    }
+    parent = parent.getParent();
+  }
+  const id = clean(attributeValue(open, 'id'));
+  if (!id) return undefined;
+  for (const element of sourceFile.getDescendantsOfKind(SyntaxKind.JsxElement)) {
+    const opening = element.getOpeningElement();
+    if (opening.getTagNameNode().getText() !== 'label') continue;
+    if (clean(attributeValue(opening, 'htmlFor')) !== id) continue;
+    const text = directJsxText(element);
+    if (text) return text;
+  }
+  return undefined;
+}
+
+function directJsxText(element: Node): string | undefined {
+  if (!Node.isJsxElement(element)) return undefined;
+  const parts = element
+    .getJsxChildren()
+    .filter((child) => Node.isJsxText(child))
+    .map((child) => child.getText().replace(/\s+/g, ' ').trim())
+    .filter((value) => value.length > 0);
+  return parts.length > 0 ? parts.join(' ') : undefined;
+}
+
+function elementText(open: JsxOpen): string | undefined {
+  const parent = open.getParent();
+  if (parent && Node.isJsxElement(parent)) return directJsxText(parent);
+  return undefined;
+}
+
+function clean(value: string | undefined): string | undefined {
+  if (!value || value === 'true') return undefined;
+  return value;
+}
+
+function assignOptional(
+  field: FormField,
+  key: 'min' | 'max' | 'minLength' | 'maxLength' | 'pattern',
+  value: string | undefined,
+): void {
+  const cleaned = clean(value);
+  if (cleaned) field[key] = cleaned;
+}
+
+function sortInventory(inventory: Inventory): Inventory {
+  const byFile = (left: { file: string; line: number }, right: { file: string; line: number }) =>
+    left.file.localeCompare(right.file) || left.line - right.line;
+  inventory.routes.sort(
+    (left, right) => left.path.localeCompare(right.path) || byFile(left, right),
+  );
+  inventory.forms.sort(byFile);
+  inventory.navigation.sort(byFile);
+  inventory.units.sort((left, right) => left.symbol.localeCompare(right.symbol));
+  inventory.skipped.sort(byFile);
+  return inventory;
 }
