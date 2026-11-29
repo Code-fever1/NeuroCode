@@ -1,0 +1,72 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://neurocode.dev/schemas/architecture.schema.json",
+  "title": "NeuroCode architecture file",
+  "description": "Stored at .neurocode/architecture.json. Lists features, units and integrations that generation must cover.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["features", "units", "integrations"],
+  "properties": {
+    "features": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "requirements"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "requirements": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        }
+      }
+    },
+    "units": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "symbol", "kind", "inputs", "outputs", "feature"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "symbol": { "type": "string", "minLength": 1 },
+          "kind": {
+            "type": "string",
+            "enum": ["function", "hook", "validator", "handler", "service"]
+          },
+          "inputs": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "outputs": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "feature": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "integrations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "modules", "mocks", "feature"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "modules": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "mocks": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "feature": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}
