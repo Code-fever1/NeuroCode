@@ -1,316 +1,49 @@
 # NeuroCode Software Quality Analyzer
 
-NeuroCode is a Visual Studio Code extension that tests the project you have open, without leaving the editor.
+NeuroCode is a Visual Studio Code extension for students, freelancers, and small teams who ship React or Next.js applications and Express or OpenAPI APIs without a dedicated QA person. It detects the project, inventories the unit-testable code, and is being built to propose positive, negative, and boundary unit tests, plus integration tests for modules that work together, then run the approved cases with Vitest inside the editor.
 
-It scans the codebase, builds a test plan from the pages, forms, API endpoints, and commands it actually finds, runs those cases, and shows pass or fail in the sidebar with the evidence for each one. With an API key it asks a language model to write the plan. With no key it builds the plan itself from the scan, so the pipeline still runs offline.
+Phase 1 does not drive a browser and does not run end-to-end or system tests. The approved scope is Software Requirements Specification version 1.9 (29 November 2026), group F26SE041, University of Central Punjab.
 
-It is aimed at student teams, junior developers, freelancers, and small software houses who usually check the happy path and miss invalid input, boundary values, and regressions.
+This repository version is **0.0.4**. It contains the work the SRS describes as Sprint 1, Sprint 2, Sprint 3, and the in-progress Sprint 4. The SRS reserves `v0.1.0` for the Sprint 8 mid-term release, so this package is not that release.
 
-## What problem it solves
+The commits on `main` before 4 October 2026 are an early scaffold. That scaffold included a browser and HTTP runner. SRS v1.9 removed browser and end-to-end testing from Phase 1. Those runners are not part of this version.
 
-Most small teams confirm that a feature works, then move on. Invalid input, missing fields, unknown routes, and bugs introduced by a later change are left for users to find. Existing tools split that work apart:
+## Team
 
-| Tool kind | What it does | What it does not do |
-| --- | --- | --- |
-| Playwright, Cypress, Selenium | Run browser scripts you write and maintain | Invent the scenarios from your project |
-| SonarQube, CodeQL, Codacy | Analyze source code for quality and security | Exercise a running app or API |
-| Copilot and similar assistants | Generate a test function when you ask | Scan the open project, run the suite, and report results in one place |
+| Name                    | Registration  | Role                                                                            |
+| ----------------------- | ------------- | ------------------------------------------------------------------------------- |
+| Muhammad Hammad Mahmood | L1F23BSSE0058 | Developer: extension shell, LLM integration, generation pipeline                |
+| Syed Alijah Muhammad    | L1F23BSSE0073 | Group leader and Scrum Master. Developer: dashboard, web scanner, Vitest runner |
+| Ibraheem Shahab Hashmi  | L1F23BSSE0028 | Developer: API and Express discovery, fixtures, run history                     |
+| Alina Farooq            | L1F23BSSE0361 | Developer: review UI, failure summaries, coverage matrix, reporting             |
 
-NeuroCode keeps scan, plan, run, and report in one sidebar.
+Advisor and Product Owner: Shah Nawaz.
 
-## How a run works
+Repository: https://github.com/Code-fever1/NeuroCode
 
-1. **Scan.** NeuroCode reads the open folder and classifies it as a web app, REST API, Electron app, CLI, Node backend, or unknown. It then walks the tree for pages, form fields, HTTP endpoints, request schemas, CLI commands, npm scripts, and source files. The sidebar lists what it found.
-2. **Plan.** From that inventory it writes test cases. Each case has an id, a category, a priority, a plain-language description of what it checks, action and assertion steps, and a machine-readable spec the runner can execute. Nothing is invented that the scan did not see.
-3. **Test.** The matching engine runs each case. Results appear on the same cards: status, duration, and the response, log, or screenshot.
-4. **Report.** You can rerun the failures and export the run as Markdown or JSON. The last 20 reports are kept locally.
+## What works in this version
 
-**Scan** does steps 1 and 2. **Test** does step 3. You can also generate a plan on its own from the command palette after a scan.
+- Activity-bar **NeuroCode** icon and the inventory tree.
+- Command palette: Scan Project, Generate Test Cases, Run Approved Tests, Rerun Failed Tests, Open Dashboard, Export Report, Configure LLM Provider, Remove LLM API Key, Test LLM Connection.
+- Status bar text: Idle, Scanning, Generating, Running, and Completed with n failures. Scan and the later-sprint commands move the status. A completed test run, which is what sets the failure count, arrives with the Vitest runner in Sprint 9.
+- React dashboard in an editor tab. It follows the VS Code light, dark, and high-contrast theme variables, restores the last tab (Overview, Inventory, or Provider), and loads no remote scripts.
+- Project-type detection for Next.js, React with Vite, Express, and an OpenAPI document, including a workspace that contains one web folder and one API folder. The setting `neurocode.projectTypeOverride` replaces detection for a single-project workspace. An unsupported folder gets a warning that names the override setting.
+- LLM provider settings for a cloud model or a local OpenAI-compatible model (the local default is Ollama at `http://127.0.0.1:11434/v1`). The API key is stored in VS Code Secret Storage. It is not a setting, and it is not written into `.neurocode/` or the dashboard state. Empty and whitespace-only keys are rejected. A key can be removed.
+- Web scanner for a React or Next.js project: App Router pages (route groups and dynamic segments), Pages Router pages, React Router `<Route path>`, forms and field constraints, links and buttons, and exported functions, hooks, validators, and utilities with signatures and call dependencies.
+- Inventory written to `.neurocode/inventory.json`, an activity-bar tree grouped by page with counts, and a single-file rescan when a source file changes.
+- JSON Schema for a test case and for `.neurocode/architecture.json`, with validators and an architecture cross-check.
+- Spikes for ts-morph unit extraction, the Vitest Node API, and schema-constrained LLM output. With no API key, tests use the mock provider.
 
-## What it looks for
+## What is not in this version
 
-The scan always looks at every surface, not only the detected type.
+Generate Test Cases, Run Approved Tests, Rerun Failed Tests, and Export Report are registered, and they explain which later sprint implements them. They do not call a model to build a plan, and they do not run Vitest on the project under test.
 
-- **Pages.** React Router paths, Next.js `app/` and `pages/` files.
-- **Forms.** `input`, `select`, and `textarea` fields, including whether they are required.
-- **API endpoints.** Express-style `app.get('/path')` registrations, Nest-style `@Get('/path')` decorators, and `.route('/path')`. Matching TypeScript interfaces and Zod objects are used as request schemas when the name lines up with the path.
-- **Commands.** Commander and Yargs registrations, plus `package.json` `bin` entries.
-- **Files and scripts.** A sample of source files and the npm scripts, so the sidebar still shows what was read when a project has little structure.
-
-Comments, `node_modules`, build output, and the local test fixture are skipped so example strings in the extension itself are not treated as real endpoints.
-
-## Test cases
-
-Every case belongs to one of four categories from the project scope:
-
-| Category | What it checks | How a pass is decided |
-| --- | --- | --- |
-| Positive | The main success path | HTTP success is a 2xx |
-| Negative | Invalid input or an unknown path | The server must reject it with a 4xx. A 200 is a failure |
-| Boundary | An odd but non-crashing input, such as an unknown query parameter or a very long field | Any status below 500 |
-| Regression | The same critical success path, checked again | Same rule as positive |
-
-A **500 is a failure in every category.**
-
-Each case also has steps, in the same spirit as a reviewable test plan:
-
-- **action** — what the runner will do (`Send POST /login with body ...`, `Open /login`, `Run my-cli`)
-- **assertion** — the expected outcome
-
-HTTP and browser cases call `neurocode.appUrl`, which defaults to `http://localhost:3000`. Start the app under test before you press **Test**, or point that setting at the real port.
-
-## Engines
-
-| Engine | Used for | Evidence on failure |
-| --- | --- | --- |
-| HTTP (`fetch`) | REST endpoints | Status, expected-versus-actual diff, response body |
-| Playwright (Chromium) | Web pages and forms | Error text and a screenshot |
-| Process (`child_process`) | CLI commands | Exit code and captured stdout/stderr |
-
-Browser tests resolve relative paths such as `/login` against `neurocode.appUrl`. Playwright runs headless unless `neurocode.playwrightHeadless` is turned off.
-
-## Sidebar
-
-Open the **NeuroCode** icon in the activity bar. The **QA Pipeline** view has four actions:
-
-- **Scan** — inventory the project and build the upcoming test list
-- **Test** — run that list
-- **Rerun failed** — run only the cases that failed or errored
-- **Export** — save a Markdown or JSON report
-
-Each upcoming card shows the case id, category, priority, what it tests, and the steps. After a run, the same card shows PASS, FAIL, or ERROR, the message, and the evidence.
-
-## Architecture
-
-NeuroCode is one VS Code extension. There is no separate backend service. The extension host does the work. The sidebar is only a view of that work.
-
-Two processes are involved, because that is how VS Code webviews work:
-
-| Process | Code | Allowed to do |
-| --- | --- | --- |
-| Extension host | everything under `src/` except the panel HTML string | Read the workspace, call the model, run HTTP / Playwright / processes, write reports |
-| Webview | the HTML and script inside `src/panel/neurocodePanel.ts` | Render `PipelineState` and send button clicks back |
-
-The webview cannot import `src/` modules and cannot touch the filesystem. If a feature needs data, the host puts it on `PipelineState` and posts that object. If a feature needs an action, the webview posts a `WebviewRequest`.
-
-```mermaid
-flowchart LR
-  subgraph webview [Webview]
-    UI["Sidebar HTML"]
-  end
-  subgraph host [Extension host]
-    Activate["extension.ts"]
-    Controller["NeuroCodeController"]
-    Scanner["ProjectScanner"]
-    Planner["TestGenerator"]
-    Executor["Executor"]
-    Reporter["History and export"]
-  end
-  UI -->|"WebviewRequest"| Controller
-  Controller -->|"PipelineState"| UI
-  Activate --> Controller
-  Controller --> Scanner
-  Controller --> Planner
-  Controller --> Executor
-  Controller --> Reporter
-```
-
-### Pipeline the controller owns
-
-`NeuroCodeController` in `src/extension/controller.ts` is the only owner of pipeline state. `activate()` in `src/extension/extension.ts` constructs it with the first workspace folder and calls `register()`.
-
-`register()` does two things:
-
-- `vscode.window.registerWebviewViewProvider('neurocodeDashboard', panel)` so the activity-bar view is a webview, not a tree
-- registers the six commands: scan, generate, run, rerun failed, show dashboard, export
-
-`PipelineState` lives on the controller. The panel asks for it with `getState` and receives a fresh copy after every change. Flags on that object (`scanning`, `generating`, `running`) are what disable the buttons.
-
-A **Scan** click is `scanProject`, which then calls `generateTests` itself:
-
-```mermaid
-sequenceDiagram
-  participant UI as Sidebar
-  participant C as Controller
-  participant S as ProjectScanner
-  participant G as TestGenerator
-  participant E as Executor
-  UI->>C: scanProject
-  C->>S: scan(workspaceRoot)
-  S-->>C: ProjectStructure
-  C->>C: buildFindings
-  C-->>UI: state with findings
-  C->>G: generate
-  G-->>C: TestCase[]
-  C-->>UI: state with upcoming tests
-  UI->>C: runTests
-  loop each case
-    C->>E: execute
-    E-->>C: TestResult
-    C-->>UI: state with partial report
-  end
-  C->>C: history.save
-  C-->>UI: final report
-```
-
-`generateTests` can still be called on its own from the command palette. It refuses to run until `scanProject` has stored a `ProjectStructure`.
-
-### Modules
-
-```
-src/extension/extension.ts          activate / deactivate. Picks the workspace root.
-src/extension/controller.ts         State, commands, message switch, scan then plan then run.
-src/panel/neurocodePanel.ts         WebviewViewProvider. Renders HTML. No business logic.
-src/shared/types.ts                 The contract: structure, plan, specs, results, messages.
-
-src/scanner/detector.ts             Project type from package.json or Python manifests.
-src/scanner/scanner.ts              ProjectScanner. Runs every scanner, then lists files.
-src/scanner/webScanner.ts           Routes, Next/pages files, forms, interactive components.
-src/scanner/apiScanner.ts           Express and decorator routes, interfaces, Zod objects.
-src/scanner/cliScanner.ts           Commander, Yargs, package.json bin.
-src/scanner/ignore.ts               Folders and comment lines every scanner skips.
-src/scanner/findings.ts             ProjectStructure to the sidebar rows.
-
-src/generator/testGenerator.ts      Chooses offline planner or the language model.
-src/generator/mockGenerator.ts      Deterministic cases from the structure.
-src/generator/planSteps.ts          Human action/assertion text and URL joining.
-src/generator/llmProvider.ts        POST /chat/completions. Returns raw JSON text.
-
-src/executor/executor.ts            Picks a runner from test.engine and builds TestReport.
-src/executor/engine.ts              ExecutionEngine and ExecutionContext.
-src/executor/httpRunner.ts          fetch plus the pass/fail rules.
-src/executor/playwrightRunner.ts    Chromium. Loaded only when a browser case runs.
-src/executor/processRunner.ts       spawn, timeout, exit code, stdout/stderr.
-
-src/reporter/report.ts              Markdown and JSON export.
-src/reporter/history.ts             Last 20 reports as JSON in extension global storage.
-```
-
-`webview/` is an earlier React dashboard. The sidebar does not load it. New UI work goes in `neurocodePanel.ts`. Do not add a second place that owns pipeline state.
-
-`test/fixture` is a two-route Express app used by `npm run test:extension`. It is excluded from scans of this repository by `SCAN_EXCLUDE`, so it does not show up as endpoints of NeuroCode itself. When that folder is the workspace, it is a normal API project.
-
-### Shared types
-
-`src/shared/types.ts` is the schema. Host, runners, and the sidebar all speak these shapes. The sidebar receives them as JSON, so every field must be serializable. No functions, no VS Code `Uri` objects, no class instances.
-
-| Type | Role |
-| --- | --- |
-| `ProjectType` | `web`, `api`, `electron`, `cli`, `node-backend`, `unknown` |
-| `ProjectStructure` | What the scanners returned: manifests, `web`, `api`, `cli`, file sample |
-| `ScanFinding` | One sidebar inventory row: `group`, `label`, `detail` |
-| `TestCase` | One planned case: id, category, priority, description, steps, engine, spec, expected |
-| `PlanStep` | `{ type: 'action' \| 'assertion', description }` |
-| `HttpSpec` | method, url, headers, query, body |
-| `BrowserSpec` | url plus `BrowserAction[]` |
-| `ProcessSpec` | command, args, cwd, stdin, timeout, expectExitCode, expectOutputContains |
-| `TestResult` | status, duration, message, `FailureEvidence` |
-| `TestReport` | counts plus `results[]` |
-| `PipelineState` | everything the sidebar is allowed to draw |
-| `WebviewRequest` | sidebar to host |
-| `WebviewResponse` | host to sidebar |
-
-Case ids look like `TC001`. Categories are only `positive`, `negative`, `boundary`, and `regression`. Priorities are `high`, `medium`, or `low`. Boundary cases are medium. The others are high.
-
-`engine` chooses the runner. It is not inferred again at run time from the project type. A web project can still contain HTTP cases when the API scanner found routes.
-
-### Messages
-
-The panel script calls `acquireVsCodeApi()` once and `postMessage`s a `WebviewRequest`. The host handles it in `handleMessage`. After the work, it `postMessage`s `{ type: 'state', state }`. The page replaces its local copy and re-renders. There is no other channel.
-
-| Request `type` | Host method | When the sidebar sends it |
-| --- | --- | --- |
-| `getState` | push the current state | Page load |
-| `scanProject` | `scanProject` | Scan |
-| `generateTests` | `generateTests` | Command palette. Scan calls this internally too |
-| `runTests` | `runTests(testIds?)` | Test. `testIds` limits the run to those cases |
-| `rerunFailed` | `rerunFailed` | Rerun failed |
-| `exportReport` | `exportReport` | Export |
-| `updateTest` | replace one case in `state.tests` | Reserved for a later edit UI |
-| `deleteTest` | drop one case | Reserved for a later edit UI |
-
-Responses the page already understands: `state`, `scanDone`, `testsGenerated`, `runStarted`, `runProgress`, `runDone`, and `error`. The controller currently publishes `state` for all of those transitions. Progress during a run is the same `state` message with a growing `report.results` array.
-
-The view contribution in `package.json` must stay `"type": "webview"` with id `neurocodeDashboard`. The provider is registered under that same id. A tree view will mount an empty sidebar even when the provider is correct. Activation is `onStartupFinished` and `onView:neurocodeDashboard`.
-
-The page script is inline and uses a nonce. Buttons use `data-action` and one click listener. Do not use `onclick` attributes. VS Code will not run them reliably.
-
-### Scan
-
-`ProjectScanner.scan` is the only entry.
-
-1. `detectProjectType` reads `package.json`, or `requirements.txt` / `pyproject.toml` if there is no package manifest.
-2. Classification order is electron, then CLI (`bin` or the word "cli"), then API framework, then web framework, then `node-backend` if anything was found, otherwise `unknown`. A repo that depends on both React and Express is labeled `web`, because the web dependency is stored first. That label is only the badge. It does not limit the scan.
-3. Web, API, and CLI scanners run together, plus a source-file listing capped at 400 paths.
-4. `buildFindings` turns the structure into sidebar groups: API endpoints, Pages, Form fields, UI components, Commands, Scripts, Project files. Paths shown in the sidebar are relative to the workspace.
-
-`SCAN_EXCLUDE` in `src/scanner/ignore.ts` drops `node_modules`, `dist`, `out`, `.git`, `coverage`, and `test/fixture`. `isInComment` drops matches that sit on a `//` line or inside an unclosed `/*` block, so sample strings in our own source are not endpoints.
-
-Scanners are regex and file-name rules, not a full language parser. A route written in a style they do not recognize will be missing from the plan. That is a scanner gap, not a reason for the planner to invent the route.
-
-### Plan
-
-`TestGenerator.generate` builds a short text context from `ProjectStructure` (endpoints, schemas, routes, forms, commands, scripts, dependencies). Then:
-
-- No `neurocode.apiKey` and no `NEUROCODE_API_KEY`: `MockGenerator`.
-- Key present: `LlmProvider` posts to `{apiBaseUrl}/chat/completions` with `temperature: 0.3` and `response_format: json_object`. `parseLlmOutput` keeps only cases whose `spec` matches the engine. Missing steps are filled by `stepsForTest`. A priority outside `high|medium|low` falls back to the category default.
-- Empty or unusable model output: `MockGenerator` again.
-
-The offline planner walks real endpoints, pages, forms, and commands. For each HTTP endpoint it emits the four categories, in that order, then the list is cut to `neurocode.maxTestCases` (default 20). A request body is taken from a schema only when the schema name matches the last path segment (`/api/users` can use `User`). Otherwise the body is `{ placeholder: 'valid-value' }` and the description says no schema was found. URLs are `joinUrl(appUrl, path)`.
-
-`planSteps.ts` is the only place that turns a spec into the sentences on the card. Change wording there, not in the panel.
-
-### Run
-
-`Executor.run` walks cases in order. The runner is `test.engine`:
-
-| `engine` | Class | Notes |
-| --- | --- | --- |
-| `http` | `HttpRunner` | Global `fetch`. Query object is appended to the URL. Body is `JSON.stringify` when present |
-| `browser` | `PlaywrightRunner` | `import('playwright-core')` on first use. Relative `goto` URLs resolve against `context.appUrl` |
-| `process` | `ProcessRunner` | `spawn` without a shell. Default timeout 15s. `SIGKILL` on timeout. `cwd` defaults to the workspace |
-
-`ExecutionContext` is `{ workspaceRoot, appUrl, headless, onProgress }`. `onProgress` is `(result, index, total)`. The controller uses it to push a partial report so the cards update before the suite finishes.
-
-HTTP verdicts live in `judgeHttp`:
-
-- status `>= 500` fails every category
-- `negative`, or an expected result that asks for 400/401/403/404/422/reject, passes only on 4xx
-- `boundary` passes on anything below 500
-- `positive` and `regression` pass only on 2xx
-
-Browser and process cases pass when every action completes, or when the exit code and expected output match. A thrown error becomes status `error` with `durationMs: 0` at the dispatcher, or `failed` inside the Playwright runner when an action throws after launch.
-
-After the loop, the controller stamps `projectName` and `projectType` onto the report and `HistoryStore.save`s it. Files are `{globalStorage}/history/{project}.json`, sanitized, last 20 runs.
-
-### Where to change things
-
-| Task | Touch |
-| --- | --- |
-| Recognize another framework | `detector.ts` lists, then confirm the right scanner already extracts its routes |
-| Recognize another route or form style | the scanner for that surface, and skip comments with `isInComment` |
-| New inventory group on the sidebar | `ScanFinding.group` in `findings.ts`, and the group order in the panel script |
-| New case shape or field | `types.ts`, then the planner, then the card renderer |
-| Different step wording | `planSteps.ts` |
-| New runner | implement `ExecutionEngine`, add the kind to `EngineKind`, branch in `Executor.run` |
-| New button | `data-action` in the panel, a `WebviewRequest` variant, and a `handleMessage` case that calls the controller |
-| Pass/fail rule for HTTP | `judgeHttp` only |
-
-Keep business rules out of the HTML. The panel may format strings. It may not decide whether a case passed.
-
-TypeScript is compiled with `noUnusedLocals` and `noUnusedParameters`. An unused parameter starts with `_`. `npm run compile` emits `src/**` to `dist/` with the same layout. `package.json` `"main"` is `./dist/extension/extension.js`. F5 runs that compile first. The host does not execute TypeScript directly.
+Also not started: OpenAPI parsing, Express route extraction, the architecture-file confirmation flow, review and approval, plan files, the product Vitest runner, the results view, reports, and the pilot. The ordered list is `docs/backlog/product-backlog.md`. Sprint 4's remaining items are in `docs/backlog/sprint-4-status.md`.
 
 ## Requirements
 
-- VS Code 1.90 or newer (Cursor and VS Code both work)
-- Node.js 18 or newer
-- For browser tests only: a Chromium build for Playwright
-
-```bash
-npx playwright install chromium
-```
-
-HTTP and CLI tests do not need a browser.
+- VS Code 1.90 or newer. The extension tests on this machine used the stable build 1.148.0. The `engines.vscode` range will be narrowed to the three most recent stable releases at the Sprint 14 release (NFR-28).
+- Node.js 20 or newer.
 
 ## Run it from source
 
@@ -318,88 +51,107 @@ HTTP and CLI tests do not need a browser.
 git clone https://github.com/Code-fever1/NeuroCode.git
 cd NeuroCode
 npm install
-npm run compile
+npm run dev
 ```
 
 In VS Code or Cursor:
 
 1. Open the NeuroCode folder.
-2. Run and Debug → **Run NeuroCode Extension** (or press F5).
-3. A second window opens with the extension loaded. Open the project you want to test in that window, or use the folder that F5 already opened.
-4. Click the NeuroCode icon, then **Scan**, then **Test**.
+2. Run and Debug → **Run NeuroCode Extension** (F5). That task bundles the dashboard and compiles the extension.
+3. In the Extension Development Host, open `fixtures/NC-Shop` or `fixtures/NC-API` (File → Open Folder).
+4. Click the NeuroCode icon, or run **NeuroCode: Scan Project** and **NeuroCode: Open Dashboard**.
 
-Command palette equivalents:
-
-- `NeuroCode: Scan Project`
-- `NeuroCode: Generate Test Cases`
-- `NeuroCode: Run Tests`
-- `NeuroCode: Rerun Failed Tests`
-- `NeuroCode: Show QA Dashboard`
-- `NeuroCode: Export Report`
-
-`npm run compile` is what F5 runs. `npm run dev` also bundles the older React dashboard; the sidebar you see does not depend on that bundle.
+On NC-Shop the scan lists the nine routes in `fixtures/NC-Shop/README.md`, the registration, login, and checkout fields, and the units in `src/lib`. On NC-API the scan reports Express and the OpenAPI document. It does not yet list operations. That is Sprint 5.
 
 ## Settings
 
-Open Settings and search for **NeuroCode**.
+Search settings for **NeuroCode**.
 
-| Setting | Default | Purpose |
-| --- | --- | --- |
-| `neurocode.appUrl` | `http://localhost:3000` | Base URL for HTTP and browser cases |
-| `neurocode.apiKey` | empty | Language-model key. Empty uses `NEUROCODE_API_KEY`, then the offline planner |
-| `neurocode.apiBaseUrl` | `https://api.openai.com/v1` | Any OpenAI-compatible endpoint |
-| `neurocode.model` | `gpt-4o-mini` | Model id sent to that endpoint |
-| `neurocode.maxTestCases` | `20` | Cap on cases per plan (1–100) |
-| `neurocode.playwrightHeadless` | `true` | Hide the browser window |
+| Setting                         | Default                     | Purpose                                                           |
+| ------------------------------- | --------------------------- | ----------------------------------------------------------------- |
+| `neurocode.provider`            | `cloud`                     | `cloud` or `local`                                                |
+| `neurocode.apiBaseUrl`          | `https://api.openai.com/v1` | Cloud OpenAI-compatible base URL                                  |
+| `neurocode.model`               | `gpt-4o-mini`               | Cloud model id                                                    |
+| `neurocode.localBaseUrl`        | `http://127.0.0.1:11434/v1` | Local OpenAI-compatible base URL                                  |
+| `neurocode.localModel`          | `llama3.2`                  | Local model id                                                    |
+| `neurocode.projectTypeOverride` | empty                       | Types to use instead of detection, for a single-project workspace |
 
-The offline planner is deterministic. It builds positive, negative, boundary, and regression cases directly from the scan, and it only attaches a request body schema when the schema name matches the endpoint. If no schema matches, the body is an obvious placeholder and the case says so.
+There is no setting for the API key. **NeuroCode: Configure LLM Provider** asks for it in a masked input and stores it with Secret Storage under `neurocode.llm.apiKey`. **NeuroCode: Remove LLM API Key** deletes it. **NeuroCode: Test LLM Connection** reports success or a clear error. With no key and the cloud provider, the message asks you to add a key or switch to a local model. Connection errors are passed through redaction so the key is not shown.
 
-When a key is set, the model is asked for the same JSON shape and is told not to invent routes or fields. If the reply is empty or unusable, NeuroCode falls back to the offline planner.
+## Privacy
 
-## Reports and history
+Scanning, the inventory, the dashboard, and the tree stay on the machine. The API key is not written to settings, logs, plans, or `.neurocode/`. Test generation, which can send project data to an LLM, is Sprint 6 and is not called by this version. The dashboard states that. A local model is available so generation can stay off the network once that sprint lands. The README is the disclosure the SRS asks for. The first-run walkthrough is Sprint 14 (US-27).
 
-Export writes one file you choose:
+## Tests
 
-- Markdown, with the summary, what each case tested, its steps, and a short failure diff
-- JSON, with the report and the full test plan
+```bash
+npm test
+npm run test:coverage
+npm run lint
+npm run typecheck
+npm run test:extension
+```
 
-History is a JSON file in the extension's global storage, capped at 20 reports per project. It is not a database server.
+| Suite              | What it runs                                                                                                                                  |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `test/unit`        | Detection, web scanner, unit extraction, inventory read/write and rescan, schemas, redaction, status text, dashboard messages, CSP, AST spike |
+| `test/integration` | Mock LLM to schema repair to unverified target. Vitest Node API on a temporary test file                                                      |
+| `test/extension`   | Extension host on `fixtures/NC-Shop`: command registration, detection, scan, Secret Storage, status bar                                       |
 
-File-by-file ownership, the message protocol, and the type contract are in [Architecture](#architecture).
+CI (`.github/workflows/ci.yml`) runs lint, Prettier, the TypeScript check, Vitest with coverage, the extension tests, and `vsce package` on Ubuntu, Windows, and macOS.
+
+Scanner tests use the fixture directories and temporary folders rather than a mocked file system. ts-morph opens files itself. The LLM and the sample cloud connection are mocked. Details are in `CONTRIBUTING.md`.
+
+Coverage for the scanner, schema, LLM, and redaction modules is reported against the 70% line target in NFR-25. The Vitest product runner is not in this version, so that part of NFR-25 is not measured yet.
+
+## Traceability
+
+| ID                          | Status      | Code                                                                                         | Tests                                                                                                          |
+| --------------------------- | ----------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| EN-01                       | Done        | `docs/research/`                                                                             | The survey figures are the SRS counts. There is no executable test.                                            |
+| EN-02                       | Done        | `docs/architecture/`, `schemas/`, `src/schema/validate.ts`                                   | `test/unit/schema.test.ts`                                                                                     |
+| EN-03                       | Done        | `CONTRIBUTING.md`, `.github/`, ESLint, Prettier, strict TypeScript, `fixtures/`              | CI workflow. Branch protection is an admin step: `docs/backlog/admin-steps.md`.                                |
+| EN-04                       | Done        | `src/spikes/`, `src/llm/structuredOutput.ts`, `docs/spikes/`                                 | `test/unit/astSpike.test.ts`, `test/integration/vitestSpike.test.ts`, `test/integration/providerChain.test.ts` |
+| US-01 / FR-01, FR-02        | Done        | `src/extension/extension.ts`, `src/extension/statusText.ts`                                  | `test/unit/shell.test.ts`, `test/extension/extension.test.ts`                                                  |
+| US-02 / FR-03, FR-04        | Done        | `webview/`, `src/panel/`                                                                     | `test/unit/shell.test.ts` (messages, CSP, state). Extension test opens the dashboard.                          |
+| US-03 / FR-06, FR-07        | Done        | `src/scanner/detectProjectType.ts`                                                           | `test/unit/detectProjectType.test.ts`, extension test on NC-Shop                                               |
+| US-08 / FR-45, FR-46        | Done        | `src/llm/providerSettings.ts`, `src/extension/session.ts`, `src/security/redactSecrets.ts`   | `test/unit/redactSecrets.test.ts`, `test/integration/providerChain.test.ts`, extension Secret Storage test     |
+| US-04 / FR-08, FR-09, FR-61 | In progress | `src/scanner/webScanner.ts`, `src/scanner/extractUnits.ts`                                   | `test/unit/webScanner.test.ts`, `test/unit/extractUnits.test.ts`                                               |
+| US-07 / FR-13, FR-14        | In progress | `src/scanner/inventory.ts`, `src/scanner/inventoryTree.ts`, `src/extension/inventoryView.ts` | `test/unit/inventory.test.ts`, tree assertions in `test/unit/webScanner.test.ts`                               |
+
+Stories from Sprint 5 onward are not started, except the schema and the spikes those stories will call. `docs/backlog/sprint-plan.md` is the full plan.
+
+## Fixture projects
+
+| Fixture            | What it is                                                                                                               |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `fixtures/NC-Shop` | Next.js shop. Routes, forms, and units are listed in its README, including two seeded defects that are not executed yet. |
+| `fixtures/NC-API`  | Express service and an OpenAPI 3.1 document. Detection works. Parsing and the seeded order defect are later sprints.     |
 
 ## Scripts
 
-| Command | What it does |
-| --- | --- |
-| `npm run compile` | Typecheck and compile the extension |
-| `npm run watch` | Recompile the extension on save |
-| `npm run dev` | Bundle the React dashboard and compile the extension |
-| `npm run package` | Build and produce a `.vsix` |
-| `npm run test:extension` | Launch VS Code, scan `test/fixture`, generate a plan, and run it |
+| Command                  | What it does                                         |
+| ------------------------ | ---------------------------------------------------- |
+| `npm run dev`            | Bundle the React dashboard and compile the extension |
+| `npm run compile`        | Compile the extension only                           |
+| `npm run watch`          | Recompile the extension on save                      |
+| `npm test`               | Vitest                                               |
+| `npm run test:coverage`  | Vitest with coverage thresholds                      |
+| `npm run test:extension` | Extension host tests                                 |
+| `npm run lint`           | ESLint                                               |
+| `npm run format`         | Prettier                                             |
+| `npm run typecheck`      | `tsc` for the extension and the webview              |
+| `npm run package`        | Build and produce a `.vsix`                          |
 
-The fixture is a two-route Express sample (`GET /health`, `POST /login`). The smoke test expects the unknown-path case to fail when that server answers 200 for every GET. That failure is the correct verdict.
+## Further reading
 
-## Scope today
-
-This version is the IDE pipeline for a final-year project: detect the project, plan four kinds of cases, run them, and show evidence in the sidebar.
-
-Already in the extension:
-
-- Activity-bar sidebar, command palette, and export
-- Whole-project scan of pages, forms, endpoints, schemas, and commands
-- Offline plan plus an OpenAI-compatible planner
-- HTTP, Playwright, and process execution
-- Pass/fail rules that do not treat a 200 as a successful rejection
-- Local report history
-
-Not in this version yet:
-
-- Editing a generated case in the sidebar before it runs
-- A regression plan based on the git diff, rather than a replay of the main success path
-- GraphQL as its own runner (HTTP cases can still call a GraphQL URL)
-- A hosted API, PostgreSQL, or a cloud test grid
-- Measured pilot results on a production web app and a production API
+- `CONTRIBUTING.md` — branches, commits, pull requests, Definition of Done
+- `docs/research/` — competitor analysis and the n = 17 survey
+- `docs/architecture/` — pipeline, components, schemas
+- `docs/spikes/` — what the three spikes do and do not do
+- `docs/backlog/` — product backlog, sprint plan, Sprint 4 status, admin steps
+- `CHANGELOG.md`
 
 ## License
 
-MIT.
+MIT. See `LICENSE`.
