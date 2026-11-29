@@ -1,62 +1,94 @@
 {
   "name": "neurocode",
   "displayName": "NeuroCode Software Quality Analyzer",
-  "description": "AI-assisted QA copilot for any VS Code project: detects project type, generates positive/negative/boundary/regression test cases with AI, executes them via the right engine, and reports pass/fail results with evidence inside the IDE.",
-  "version": "0.1.0",
+  "description": "VS Code extension that detects React/Next.js and Express/OpenAPI projects, inventories unit-testable code, and prepares reviewed Vitest unit and integration tests. Browser and end-to-end testing are out of scope.",
+  "version": "0.0.4",
   "publisher": "neurocode",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Code-fever1/NeuroCode.git"
+  },
   "engines": {
-    "vscode": "^1.90.0"
+    "vscode": "^1.90.0",
+    "node": ">=20"
   },
   "categories": [
-    "Testing",
-    "Linters",
-    "Visualization"
+    "Testing"
   ],
   "keywords": [
     "testing",
     "qa",
-    "ai",
-    "test-generation",
-    "playwright",
-    "quality"
+    "vitest",
+    "unit-test",
+    "vscode"
   ],
   "activationEvents": [
-    "onStartupFinished",
-    "onView:neurocodeDashboard"
+    "onView:neurocodeInventory",
+    "onCommand:neurocode.scanProject",
+    "onCommand:neurocode.generateTestCases",
+    "onCommand:neurocode.runApprovedTests",
+    "onCommand:neurocode.rerunFailedTests",
+    "onCommand:neurocode.openDashboard",
+    "onCommand:neurocode.exportReport",
+    "onCommand:neurocode.configureLlmProvider",
+    "onCommand:neurocode.removeLlmApiKey",
+    "onCommand:neurocode.testLlmConnection"
   ],
   "main": "./dist/extension/extension.js",
   "contributes": {
     "commands": [
       {
         "command": "neurocode.scanProject",
-        "title": "NeuroCode: Scan Project",
+        "title": "Scan Project",
+        "category": "NeuroCode",
         "icon": "$(search)"
       },
       {
-        "command": "neurocode.generateTests",
-        "title": "NeuroCode: Generate Test Cases",
+        "command": "neurocode.generateTestCases",
+        "title": "Generate Test Cases",
+        "category": "NeuroCode",
         "icon": "$(sparkle)"
       },
       {
-        "command": "neurocode.runTests",
-        "title": "NeuroCode: Run Tests",
+        "command": "neurocode.runApprovedTests",
+        "title": "Run Approved Tests",
+        "category": "NeuroCode",
         "icon": "$(play)"
       },
       {
-        "command": "neurocode.rerunFailed",
-        "title": "NeuroCode: Rerun Failed Tests",
+        "command": "neurocode.rerunFailedTests",
+        "title": "Rerun Failed Tests",
+        "category": "NeuroCode",
         "icon": "$(debug-restart)"
       },
       {
-        "command": "neurocode.showDashboard",
-        "title": "NeuroCode: Show QA Dashboard",
-        "icon": "$(layout-sidebar-left)"
+        "command": "neurocode.openDashboard",
+        "title": "Open Dashboard",
+        "category": "NeuroCode",
+        "icon": "$(layout)"
       },
       {
         "command": "neurocode.exportReport",
-        "title": "NeuroCode: Export Report",
+        "title": "Export Report",
+        "category": "NeuroCode",
         "icon": "$(export)"
+      },
+      {
+        "command": "neurocode.configureLlmProvider",
+        "title": "Configure LLM Provider",
+        "category": "NeuroCode",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "neurocode.removeLlmApiKey",
+        "title": "Remove LLM API Key",
+        "category": "NeuroCode"
+      },
+      {
+        "command": "neurocode.testLlmConnection",
+        "title": "Test LLM Connection",
+        "category": "NeuroCode"
       }
     ],
     "viewsContainers": {
@@ -71,9 +103,8 @@
     "views": {
       "neurocode-qa": [
         {
-          "type": "webview",
-          "id": "neurocodeDashboard",
-          "name": "QA Pipeline"
+          "id": "neurocodeInventory",
+          "name": "Inventory"
         }
       ]
     },
@@ -81,87 +112,103 @@
       "view/title": [
         {
           "command": "neurocode.scanProject",
-          "when": "view == neurocodeDashboard",
+          "when": "view == neurocodeInventory",
           "group": "navigation@1"
         },
         {
-          "command": "neurocode.generateTests",
-          "when": "view == neurocodeDashboard",
+          "command": "neurocode.openDashboard",
+          "when": "view == neurocodeInventory",
           "group": "navigation@2"
-        },
-        {
-          "command": "neurocode.runTests",
-          "when": "view == neurocodeDashboard",
-          "group": "navigation@3"
-        },
-        {
-          "command": "neurocode.exportReport",
-          "when": "view == neurocodeDashboard",
-          "group": "navigation@4"
         }
       ]
     },
     "configuration": {
       "title": "NeuroCode",
       "properties": {
+        "neurocode.provider": {
+          "type": "string",
+          "enum": [
+            "cloud",
+            "local"
+          ],
+          "default": "cloud",
+          "description": "LLM provider mode. Cloud uses neurocode.apiBaseUrl. Local uses neurocode.localBaseUrl (OpenAI-compatible, for example Ollama). The API key is never stored in this setting."
+        },
         "neurocode.apiBaseUrl": {
           "type": "string",
           "default": "https://api.openai.com/v1",
-          "description": "OpenAI-compatible API base URL used for AI test case generation."
-        },
-        "neurocode.apiKey": {
-          "type": "string",
-          "default": "",
-          "description": "API key for the LLM provider. Leave empty to use the NEUROCODE_API_KEY environment variable or the built-in mock generator."
+          "description": "OpenAI-compatible base URL for the cloud provider."
         },
         "neurocode.model": {
           "type": "string",
           "default": "gpt-4o-mini",
-          "description": "Model id used for AI test case generation."
+          "description": "Model id sent to the cloud provider."
         },
-        "neurocode.maxTestCases": {
-          "type": "number",
-          "default": 20,
-          "minimum": 1,
-          "maximum": 100,
-          "description": "Maximum number of test cases generated per run."
-        },
-        "neurocode.playwrightHeadless": {
-          "type": "boolean",
-          "default": true,
-          "description": "Run Playwright browser tests in headless mode."
-        },
-        "neurocode.appUrl": {
+        "neurocode.localBaseUrl": {
           "type": "string",
-          "default": "http://localhost:3000",
-          "description": "Base URL used when executing web frontend tests. Override when your dev server runs on another port."
+          "default": "http://127.0.0.1:11434/v1",
+          "description": "OpenAI-compatible base URL for a local model. Ollama's default is http://127.0.0.1:11434/v1."
+        },
+        "neurocode.localModel": {
+          "type": "string",
+          "default": "llama3.2",
+          "description": "Model id sent to the local provider."
+        },
+        "neurocode.projectTypeOverride": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "nextjs",
+              "react-vite",
+              "express",
+              "openapi"
+            ]
+          },
+          "default": [],
+          "description": "Manual project-type override for a single-project workspace. Leave empty to use automatic detection. Not applied when the workspace contains more than one project."
         }
       }
     }
   },
   "scripts": {
-    "vscode:prepublish": "npm run compile",
+    "vscode:prepublish": "npm run compile && npm run build:webview",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "build:webview": "node esbuild.mjs",
     "watch:webview": "node esbuild.mjs --watch",
     "dev": "npm run build:webview && npm run compile",
-    "package": "npm run dev && vsce package",
-    "lint": "tsc --noEmit -p ./",
-    "test:extension": "node test/launch.js"
+    "typecheck": "tsc -p ./ --noEmit && tsc -p webview/tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:extension": "npm run compile && npm run build:webview && tsc -p tsconfig.extension-test.json && vscode-test",
+    "package": "npm run compile && npm run build:webview && vsce package --allow-missing-repository"
   },
   "devDependencies": {
+    "@types/mocha": "^10.0.10",
     "@types/node": "^22.10.0",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@types/vscode": "^1.90.0",
+    "@vscode/test-cli": "^0.0.11",
+    "@vscode/test-electron": "^2.5.2",
     "@vscode/vsce": "^3.2.1",
+    "@vitest/coverage-v8": "^3.2.4",
     "esbuild": "^0.24.0",
-    "typescript": "^5.7.2"
+    "eslint": "^9.16.0",
+    "mocha": "^11.0.1",
+    "prettier": "^3.4.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.18.0",
+    "vitest": "^3.2.4"
   },
   "dependencies": {
-    "playwright-core": "^1.49.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "ajv": "^8.17.1",
+    "ts-morph": "^25.0.1"
   }
 }

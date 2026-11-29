@@ -1,0 +1,46 @@
+name: Bug
+description: A defect against an accepted story
+title: 'bug: '
+labels:
+  - bug
+body:
+  - type: input
+    id: story
+    attributes:
+      label: Related story
+      description: US-xx or EN-xx, if known
+      placeholder: US-04
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      options:
+        - Critical
+        - High
+        - Medium
+        - Low
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual
+    validations:
+      required: true
+  - type: input
+    id: fixture
+    attributes:
+      label: Fixture or project
+      placeholder: fixtures/NC-Shop

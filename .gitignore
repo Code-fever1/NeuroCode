@@ -5,3 +5,6 @@ dist/
 out/
 .DS_Store
 *.log
+coverage/
+.neurocode/
+.spike-tmp/

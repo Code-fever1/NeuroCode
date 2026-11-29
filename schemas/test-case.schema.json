@@ -1,0 +1,100 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://neurocode.dev/schemas/test-case.schema.json",
+  "title": "NeuroCode test case",
+  "description": "Framework-neutral unit or integration test case. LLM output is data, never executable code.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "category",
+    "priority",
+    "target",
+    "title",
+    "inputs",
+    "mocks",
+    "expected",
+    "rationale",
+    "provenance",
+    "status"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^TC-(UNIT|INT)-[0-9]+$"
+    },
+    "category": {
+      "type": "string",
+      "enum": ["positive", "negative", "boundary", "integration"]
+    },
+    "priority": {
+      "type": "string",
+      "enum": ["high", "medium", "low"]
+    },
+    "target": {
+      "type": "string",
+      "minLength": 1
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "preconditions": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "inputs": {
+      "type": "array"
+    },
+    "steps": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "mocks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["boundary"],
+        "properties": {
+          "boundary": { "type": "string" },
+          "returns": {},
+          "kind": { "type": "string" }
+        }
+      }
+    },
+    "testData": {},
+    "expected": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "rationale": {
+      "type": "string"
+    },
+    "provenance": {
+      "type": "string",
+      "enum": ["ai-generated", "ai-generated-edited", "user-created"]
+    },
+    "status": {
+      "type": "string",
+      "enum": ["proposed", "approved", "rejected"]
+    },
+    "requirements": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "modules": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "feature": {
+      "type": "string"
+    },
+    "unverified": {
+      "type": "boolean"
+    },
+    "unverifiedReason": {
+      "type": "string"
+    }
+  }
+}
