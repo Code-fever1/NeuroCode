@@ -1,25 +1,82 @@
 import * as vscode from 'vscode';
-import { NeuroCodeController } from './controller';
+import { DashboardPanel } from '../panel/dashboardPanel';
+import { DashboardState } from '../shared/dashboard';
+import { InventoryTreeProvider } from './inventoryView';
+import { NeuroCodeSession } from './session';
 
-let controller: NeuroCodeController | undefined;
+export interface NeuroCodeApi {
+  saveProviderKey(key: string): Promise<{ ok: boolean; message: string }>;
+  readProviderKey(): Promise<string | undefined>;
+  deleteProviderKey(): Promise<void>;
+  getStatusText(): string;
+  getStatusHistory(): string[];
+  getDashboardState(): Promise<DashboardState>;
+  testConnection(): Promise<{ ok: boolean; message: string }>;
+}
 
-export function activate(context: vscode.ExtensionContext): void {
-  console.log('[NeuroCode] activate start');
+let session: NeuroCodeSession | undefined;
+
+export async function activate(context: vscode.ExtensionContext): Promise<NeuroCodeApi> {
   const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-  if (!workspaceRoot) {
-    void vscode.window.showWarningMessage('NeuroCode: open a project folder to use the QA pipeline.');
+  const statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
+  statusItem.name = 'NeuroCode';
+  statusItem.show();
+
+  const tree = new InventoryTreeProvider(workspaceRoot);
+  const dashboard = new DashboardPanel(context);
+  session = new NeuroCodeSession(context, workspaceRoot, statusItem, {
+    refreshTree: (inventory) => tree.setInventory(inventory),
+    postState: (state) => dashboard.post(state),
+  });
+
+  context.subscriptions.push(statusItem);
+  context.subscriptions.push(vscode.window.registerTreeDataProvider('neurocodeInventory', tree));
+
+  const register = (id: string, run: () => Promise<void> | void) => {
+    context.subscriptions.push(vscode.commands.registerCommand(id, run));
+  };
+  register('neurocode.scanProject', () => session!.scan());
+  register('neurocode.generateTestCases', () => session!.generate());
+  register('neurocode.runApprovedTests', () => session!.runApproved());
+  register('neurocode.rerunFailedTests', () => session!.rerunFailed());
+  register('neurocode.openDashboard', async () => {
+    dashboard.open(await session!.getDashboardStateWithKey());
+  });
+  register('neurocode.exportReport', () => session!.exportReport());
+  register('neurocode.configureLlmProvider', () => session!.configureProvider());
+  register('neurocode.removeLlmApiKey', () => session!.removeKey());
+  register('neurocode.testLlmConnection', () => session!.testConnectionCommand());
+
+  dashboard.onMessage((raw) => {
+    void session?.handleRawMessage(raw);
+  });
+
+  if (workspaceRoot) {
+    const watcher = vscode.workspace.createFileSystemWatcher(
+      new vscode.RelativePattern(workspaceRoot, '**/*.{ts,tsx,js,jsx}'),
+    );
+    const queue = (uri: vscode.Uri) => session?.queueRescan(uri.fsPath);
+    context.subscriptions.push(
+      watcher.onDidChange(queue),
+      watcher.onDidCreate(queue),
+      watcher.onDidDelete(queue),
+      watcher,
+    );
   }
 
-  try {
-    controller = new NeuroCodeController(context, workspaceRoot ?? '');
-    controller.register();
-    console.log('[NeuroCode] provider registered');
-  } catch (err) {
-    console.error('[NeuroCode] activation error:', err);
-    throw err;
-  }
+  await session.pushState();
+
+  return {
+    saveProviderKey: (key) => session!.saveKey(key),
+    readProviderKey: () => session!.readKey(),
+    deleteProviderKey: () => session!.deleteKey(),
+    getStatusText: () => session!.statusText(),
+    getStatusHistory: () => session!.statusHistory.slice(),
+    getDashboardState: () => session!.getDashboardStateWithKey(),
+    testConnection: () => session!.testConnection(),
+  };
 }
 
 export function deactivate(): void {
-  controller = undefined;
+  session = undefined;
 }

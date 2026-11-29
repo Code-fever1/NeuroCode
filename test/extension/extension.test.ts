@@ -1,0 +1,119 @@
+import * as assert from 'node:assert/strict';
+import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import * as path from 'node:path';
+import * as vscode from 'vscode';
+
+const COMMANDS = [
+  'neurocode.scanProject',
+  'neurocode.generateTestCases',
+  'neurocode.runApprovedTests',
+  'neurocode.rerunFailedTests',
+  'neurocode.openDashboard',
+  'neurocode.exportReport',
+  'neurocode.configureLlmProvider',
+  'neurocode.removeLlmApiKey',
+  'neurocode.testLlmConnection',
+];
+
+interface NeuroCodeApi {
+  saveProviderKey(key: string): Promise<{ ok: boolean; message: string }>;
+  readProviderKey(): Promise<string | undefined>;
+  deleteProviderKey(): Promise<void>;
+  getStatusText(): string;
+  getStatusHistory(): string[];
+  getDashboardState(): Promise<{
+    projects: Array<{ types: string[] }>;
+    inventory?: { routes: number };
+    provider: { keyConfigured: boolean };
+  }>;
+  testConnection(): Promise<{ ok: boolean; message: string }>;
+}
+
+describe('NeuroCode extension', () => {
+  let api: NeuroCodeApi;
+
+  before(async () => {
+    const extension = vscode.extensions.getExtension<NeuroCodeApi>('neurocode.neurocode');
+    assert.ok(extension, 'NeuroCode is installed in the test host');
+    api = await extension.activate();
+  });
+
+  it('registers the palette commands and starts Idle', async () => {
+    const commands = await vscode.commands.getCommands(true);
+    for (const id of COMMANDS) assert.ok(commands.includes(id), id);
+    assert.match(api.getStatusText(), /Idle/);
+  });
+
+  it('detects the NC-Shop fixture and scans its routes', async () => {
+    const before = await api.getDashboardState();
+    assert.ok(before.projects.some((project) => project.types.includes('nextjs')));
+    await vscode.commands.executeCommand('neurocode.scanProject');
+    const after = await api.getDashboardState();
+    assert.ok((after.inventory?.routes ?? 0) >= 9);
+    assert.match(api.getStatusText(), /Idle/);
+    assert.ok(api.getStatusHistory().some((line) => line.includes('Scanning')));
+  });
+
+  it('stores an API key only in SecretStorage', async () => {
+    const missing = await api.testConnection();
+    assert.equal(missing.ok, false);
+    assert.match(missing.message, /No API key is stored/);
+
+    const empty = await api.saveProviderKey('   ');
+    assert.equal(empty.ok, false);
+    const secret = `nc-secret-${'a'.repeat(502)}`;
+    assert.equal(secret.length, 512);
+    const saved = await api.saveProviderKey(`  ${secret}  `);
+    assert.equal(saved.ok, true);
+    assert.equal(await api.readProviderKey(), secret);
+
+    const config = vscode.workspace.getConfiguration('neurocode');
+    for (const key of [
+      'provider',
+      'apiBaseUrl',
+      'model',
+      'localBaseUrl',
+      'localModel',
+      'projectTypeOverride',
+    ]) {
+      assert.ok(!JSON.stringify(config.inspect(key) ?? {}).includes(secret), key);
+    }
+    const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    assert.ok(folder);
+    assert.equal(workspaceContains(folder, secret), false);
+
+    const state = await api.getDashboardState();
+    assert.equal(state.provider.keyConfigured, true);
+    assert.equal(JSON.stringify(state).includes(secret), false);
+
+    await api.deleteProviderKey();
+    assert.equal(await api.readProviderKey(), undefined);
+    rmSync(path.join(folder, '.neurocode'), { recursive: true, force: true });
+  });
+
+  it('Run Approved Tests passes through Running and returns to Idle', async () => {
+    await vscode.commands.executeCommand('neurocode.runApprovedTests');
+    assert.ok(api.getStatusHistory().some((line) => line.includes('Running')));
+    assert.match(api.getStatusText(), /Idle/);
+  });
+
+  it('Open Dashboard does not throw', async () => {
+    await vscode.commands.executeCommand('neurocode.openDashboard');
+  });
+});
+
+function workspaceContains(root: string, secret: string): boolean {
+  const stack = [root];
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    if (!dir) break;
+    for (const name of readdirSync(dir)) {
+      if (name === 'node_modules' || name === '.git') continue;
+      const full = path.join(dir, name);
+      const stat = statSync(full);
+      if (stat.isDirectory()) stack.push(full);
+      else if (stat.size < 2_000_000 && readFileSync(full, 'utf8').includes(secret)) return true;
+    }
+  }
+  return false;
+}
