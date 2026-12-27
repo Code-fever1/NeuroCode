@@ -89,8 +89,11 @@ export function extractUnits(sourceFile: SourceFile, file: string): ExtractedUni
 export function classifyUnit(name: string, file: string): UnitKind {
   if (/^use[A-Z0-9]/.test(name)) return 'hook';
   if (/validat/i.test(name)) return 'validator';
-  if (/handler|controller/i.test(name)) return 'handler';
-  if (/service/i.test(name)) return 'service';
+  const fileName = file.slice(file.lastIndexOf('/') + 1);
+  if (/handler|controller/i.test(name) || /(handler|controller)s?\./i.test(fileName)) {
+    return 'handler';
+  }
+  if (/service/i.test(name) || /services?\./i.test(fileName)) return 'service';
   if (/^format[A-Z0-9]/.test(name) || file.includes('/utils/')) return 'utility';
   return 'function';
 }

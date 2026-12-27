@@ -8,6 +8,8 @@ export interface LlmRequest {
   messages: LlmMessage[];
   temperature?: number;
   jsonSchema?: object;
+  /** Generation batches need longer than the connection test. */
+  timeoutMs?: number;
 }
 
 export interface LlmResponse {

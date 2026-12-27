@@ -103,15 +103,21 @@ function detectProjectTypeInner(workspaceRoot: string): WorkspaceDetection {
     };
   }
 
+  const rootHasPackage = fs.existsSync(path.join(workspaceRoot, 'package.json'));
   const children = fs
     .readdirSync(workspaceRoot, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && !SKIP_DIRECTORIES.has(entry.name))
     .map((entry) => entry.name)
-    .filter((name) => looksLikeProject(path.join(workspaceRoot, name)));
+    .filter((name) => {
+      const dir = path.join(workspaceRoot, name);
+      // Under a root package, a folder that only holds a spec (docs/, openapi/) is not a project.
+      return rootHasPackage ? fs.existsSync(path.join(dir, 'package.json')) : looksLikeProject(dir);
+    });
 
   const projects: SubProjectDetection[] = [];
-  if (looksLikeProject(workspaceRoot) || children.length === 0) {
-    projects.push(detectSingle(workspaceRoot, '.'));
+  // A child's OpenAPI file belongs to the child, not to the workspace root.
+  if (looksLikeProject(workspaceRoot, children) || children.length === 0) {
+    projects.push(detectSingle(workspaceRoot, '.', children));
   }
   for (const name of children) {
     projects.push(detectSingle(path.join(workspaceRoot, name), name));
@@ -119,11 +125,17 @@ function detectProjectTypeInner(workspaceRoot: string): WorkspaceDetection {
   return { projects, warnings: projects.flatMap((project) => project.warnings) };
 }
 
-function looksLikeProject(dir: string): boolean {
-  return fs.existsSync(path.join(dir, 'package.json')) || findSpecFiles(dir).length > 0;
+function looksLikeProject(dir: string, childProjects: readonly string[] = []): boolean {
+  return (
+    fs.existsSync(path.join(dir, 'package.json')) || findSpecFiles(dir, childProjects).length > 0
+  );
 }
 
-function detectSingle(dir: string, rootLabel: string): SubProjectDetection {
+function detectSingle(
+  dir: string,
+  rootLabel: string,
+  childProjects: readonly string[] = [],
+): SubProjectDetection {
   const evidence: DetectionEvidence[] = [];
   const warnings: string[] = [];
   const types = new Set<DetectedProjectType>();
@@ -192,7 +204,7 @@ function detectSingle(dir: string, rootLabel: string): SubProjectDetection {
     evidence.push({ kind: 'dependency', path: rootLabel, detail: 'dependency "express"' });
   }
 
-  for (const spec of findSpecFiles(dir)) {
+  for (const spec of findSpecFiles(dir, childProjects)) {
     types.add('openapi');
     evidence.push({ kind: 'spec', path: spec, detail: `OpenAPI document ${spec}` });
   }
@@ -253,10 +265,10 @@ function findConfig(dir: string, prefix: string): string | undefined {
 
 const SPEC_NAME = /^(openapi|swagger)\.(json|ya?ml)$/i;
 
-function findSpecFiles(dir: string): string[] {
+export function findSpecFiles(dir: string, childProjects: readonly string[] = []): string[] {
   const found: string[] = [];
   walk(dir, dir, 0, found);
-  return found.sort();
+  return found.filter((file) => !childProjects.some((name) => file.startsWith(`${name}/`))).sort();
 }
 
 function walk(root: string, dir: string, depth: number, found: string[]): void {

@@ -39,11 +39,15 @@ export function App(): JSX.Element {
       <div role="tablist" aria-label="Dashboard sections">
         <Tab view="overview" current={state.view} label="Overview" />
         <Tab view="inventory" current={state.view} label="Inventory" />
+        <Tab view="architecture" current={state.view} label="Architecture" />
+        <Tab view="cases" current={state.view} label="Test cases" />
         <Tab view="provider" current={state.view} label="Provider" />
       </div>
       {state.notice ? <p className="notice">{state.notice}</p> : null}
       {state.view === 'overview' ? <Overview state={state} /> : null}
       {state.view === 'inventory' ? <Inventory state={state} /> : null}
+      {state.view === 'architecture' ? <Architecture state={state} /> : null}
+      {state.view === 'cases' ? <Cases state={state} /> : null}
       {state.view === 'provider' ? <Provider state={state} /> : null}
       <p className="privacy">{state.privacyNote}</p>
     </main>
@@ -106,13 +110,14 @@ function Inventory(props: { state: DashboardState }): JSX.Element {
     ['Forms', inventory.forms],
     ['Fields', inventory.fields],
     ['Navigation', inventory.navigation],
+    ['API endpoints', inventory.endpoints],
     ['Units', inventory.units],
     ['Skipped files', inventory.skipped],
   ] as const;
   return (
     <section>
       <h2>Inventory</h2>
-      <p>The activity-bar tree lists each page and unit and opens the source line.</p>
+      <p>The activity-bar tree lists each page, endpoint and unit and opens the source line.</p>
       <ul>
         {rows.map(([label, count]) => (
           <li key={label}>
@@ -144,6 +149,93 @@ function Provider(props: { state: DashboardState }): JSX.Element {
           Remove API key
         </button>
       </p>
+    </section>
+  );
+}
+
+function Action(props: { type: string; label: string }): JSX.Element {
+  return (
+    <button type="button" onClick={() => vscode.postMessage({ type: props.type })}>
+      {props.label}
+    </button>
+  );
+}
+
+function Architecture(props: { state: DashboardState }): JSX.Element {
+  const architecture = props.state.architecture;
+  return (
+    <section>
+      <h2>Architecture file</h2>
+      {architecture ? (
+        <>
+          <p>{architecture.confirmed ? 'Confirmed' : 'Not confirmed: generation is blocked.'}</p>
+          {architecture.errors.map((error) => (
+            <p key={error} className="warning">
+              {error}
+            </p>
+          ))}
+          <ul>
+            <li>Units: {architecture.units}</li>
+            <li>Integrations: {architecture.integrations}</li>
+            <li>Unverified: {architecture.unverified.join(', ') || 'none'}</li>
+            <li>Not in architecture file: {architecture.notInFile.join(', ') || 'none'}</li>
+            <li>Uncovered (no approved case): {architecture.uncovered.length}</li>
+          </ul>
+        </>
+      ) : (
+        <p>No architecture file yet. Review creates one from the scan.</p>
+      )}
+      <p>
+        <Action type="reviewArchitecture" label="Review" />
+        <Action type="confirmArchitecture" label="Confirm" />
+      </p>
+    </section>
+  );
+}
+
+function Cases(props: { state: DashboardState }): JSX.Element {
+  const { cases, requirements } = props.state;
+  return (
+    <section>
+      <h2>Test cases</h2>
+      <p>
+        Requirements: {requirements.total}. Open questions: {requirements.openQuestions}.
+      </p>
+      <p>
+        <Action type="addRequirement" label="Add requirement" />
+        <Action type="attachRequirements" label="Attach document" />
+        {requirements.openQuestions > 0 ? (
+          <Action type="answerClarifications" label="Answer questions" />
+        ) : null}
+        <Action type="generate" label="Generate test cases" />
+      </p>
+      {cases.length === 0 ? <p>No proposed cases yet.</p> : null}
+      {cases.map((item) => (
+        <article key={item.id}>
+          <h3>
+            {item.id} · {item.category}
+          </h3>
+          <p>{item.title}</p>
+          <p>
+            <code>{item.target}</code>
+          </p>
+          <p>
+            Expected: <code>{item.expected}</code>
+          </p>
+          <p>Requirements: {item.requirements.join(', ') || 'none (assumption)'}</p>
+          {item.warning ? <p className="warning">{item.warning}</p> : null}
+          {item.expectedConfirmed ? (
+            <p>Expected output confirmed.</p>
+          ) : (
+            <button
+              type="button"
+              onClick={() => vscode.postMessage({ type: 'confirmExpected', id: item.id })}
+            >
+              Confirm expected output
+            </button>
+          )}
+        </article>
+      ))}
     </section>
   );
 }

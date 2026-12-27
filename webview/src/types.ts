@@ -1,4 +1,4 @@
-export type DashboardView = 'overview' | 'inventory' | 'provider';
+export type DashboardView = 'overview' | 'inventory' | 'architecture' | 'cases' | 'provider';
 
 export interface DashboardState {
   statusLabel: string;
@@ -23,6 +23,28 @@ export interface DashboardState {
     navigation: number;
     units: number;
     skipped: number;
+    endpoints: number;
   };
+  architecture?: {
+    confirmed: boolean;
+    errors: string[];
+    units: number;
+    integrations: number;
+    unverified: string[];
+    notInFile: string[];
+    uncovered: string[];
+  };
+  requirements: { total: number; openQuestions: number };
+  cases: Array<{
+    id: string;
+    title: string;
+    category: string;
+    target: string;
+    expected: string;
+    requirements: string[];
+    status: string;
+    expectedConfirmed: boolean;
+    warning?: string;
+  }>;
   privacyNote: string;
 }

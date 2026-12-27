@@ -1,3 +1,4 @@
+import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { OpenAiCompatibleProvider } from '../llm/openaiProvider';
 import { normalisedApiKey, SECRET_STORAGE_KEY, validateApiKey } from '../llm/providerSettings';
@@ -9,9 +10,27 @@ import {
   readProjectTypeOverride,
 } from '../scanner/detectProjectType';
 import { readInventory, rescanFile, writeInventory } from '../scanner/inventory';
+import { applyEdits, readEdits } from '../scanner/inventoryEdits';
+import { scanWorkspace } from '../scanner/projectScan';
+import { workspaceSummary } from '../panel/workspaceState';
+import { LlmProvider } from '../llm/types';
+import { confirmCurrentArchitecture, reviewArchitecture } from './architectureFlow';
+import {
+  addRequirement,
+  answerClarifications,
+  attachRequirements,
+  confirmExpectedOutput,
+  generateTestCases,
+} from './generationFlow';
+import { FlowHost } from './host';
 import { isSkippedPath, relativePosix } from '../scanner/paths';
-import { emptyInventory, Inventory, scanWebProject } from '../scanner/webScanner';
-import { DashboardState, DashboardView, PipelineStatus } from '../shared/dashboard';
+import { Inventory } from '../scanner/webScanner';
+import {
+  DASHBOARD_VIEWS,
+  DashboardState,
+  DashboardView,
+  PipelineStatus,
+} from '../shared/dashboard';
 import { formatStatusBar } from './statusText';
 
 interface SessionHost {
@@ -21,7 +40,7 @@ interface SessionHost {
 
 const VIEW_KEY = 'neurocode.dashboardView';
 
-export class NeuroCodeSession {
+export class NeuroCodeSession implements FlowHost {
   private status: PipelineStatus = 'Idle';
   private failures = 0;
   private view: DashboardView = 'overview';
@@ -29,17 +48,18 @@ export class NeuroCodeSession {
   private detection: ReturnType<typeof detectProjectType> | undefined;
   private inventory: Inventory | undefined;
   private rescanTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly changedFiles = new Set<string>();
   readonly statusHistory: string[] = [];
 
   constructor(
     private readonly context: vscode.ExtensionContext,
-    private readonly workspaceRoot: string | undefined,
+    readonly workspaceRoot: string | undefined,
     private readonly statusItem: vscode.StatusBarItem,
     private readonly host: SessionHost,
   ) {
     this.detection = workspaceRoot ? detectProjectType(workspaceRoot) : undefined;
     const saved = context.workspaceState.get<DashboardView>(VIEW_KEY);
-    if (saved === 'overview' || saved === 'inventory' || saved === 'provider') this.view = saved;
+    if (saved && DASHBOARD_VIEWS.includes(saved)) this.view = saved;
     try {
       this.inventory = workspaceRoot ? readInventory(workspaceRoot) : undefined;
     } catch {
@@ -50,22 +70,6 @@ export class NeuroCodeSession {
 
   statusText(): string {
     return formatStatusBar(this.status, this.failures);
-  }
-
-  getDashboardState(): DashboardState {
-    const provider = this.providerSelection();
-    return buildDashboardState({
-      status: this.status,
-      failures: this.failures,
-      view: this.view,
-      notice: this.notice,
-      providerMode: provider.mode,
-      baseUrl: provider.baseUrl,
-      model: provider.model,
-      keyConfigured: false,
-      detection: this.detectionWithOverride(),
-      inventory: this.inventory,
-    });
   }
 
   async getDashboardStateWithKey(): Promise<DashboardState> {
@@ -82,7 +86,37 @@ export class NeuroCodeSession {
       keyConfigured: Boolean(key),
       detection: this.detectionWithOverride(),
       inventory: this.inventory,
+      ...(this.workspaceRoot ? workspaceSummary(this.workspaceRoot, this.inventory) : {}),
     });
+  }
+
+  currentInventory(): Inventory | undefined {
+    return this.inventory;
+  }
+
+  providerTarget() {
+    return this.providerSelection();
+  }
+
+  /** Undefined when a cloud model is selected and no key is stored. */
+  async createProvider(): Promise<LlmProvider | undefined> {
+    const { mode, baseUrl, model } = this.providerSelection();
+    const apiKey = mode === 'cloud' ? await this.readKey() : undefined;
+    if (mode === 'cloud' && !apiKey) return undefined;
+    return new OpenAiCompatibleProvider({ id: mode, baseUrl, model, apiKey });
+  }
+
+  setBusy(busy: boolean): void {
+    this.setStatus(busy ? 'Generating' : 'Idle');
+  }
+
+  async report(notice: string): Promise<void> {
+    this.notice = notice;
+    await this.pushState();
+  }
+
+  async rescan(): Promise<void> {
+    await this.scan();
   }
 
   async pushState(): Promise<void> {
@@ -99,28 +133,7 @@ export class NeuroCodeSession {
     try {
       this.detection = detectProjectType(this.workspaceRoot);
       const detection = this.detectionWithOverride();
-      const webRoots = detection.projects.filter((project) =>
-        project.types.some((type) => type === 'nextjs' || type === 'react-vite'),
-      );
-      if (webRoots.length === 0) {
-        this.inventory = emptyInventory();
-      } else {
-        const parts = webRoots.map((project) => {
-          const dir =
-            project.root === '.'
-              ? this.workspaceRoot!
-              : pathJoin(this.workspaceRoot!, project.root);
-          return scanWebProject(dir);
-        });
-        this.inventory = parts.reduce((acc, part) => ({
-          version: 1 as const,
-          routes: [...acc.routes, ...part.routes],
-          forms: [...acc.forms, ...part.forms],
-          navigation: [...acc.navigation, ...part.navigation],
-          units: [...acc.units, ...part.units],
-          skipped: [...acc.skipped, ...part.skipped],
-        }));
-      }
+      this.inventory = scanWorkspace(this.workspaceRoot, detection);
       writeInventory(this.workspaceRoot, this.inventory);
       this.notice = detectionSummary(detection);
       const unsupported = detection.projects.every(
@@ -138,27 +151,7 @@ export class NeuroCodeSession {
   }
 
   async generate(): Promise<void> {
-    this.setStatus('Generating');
-    try {
-      const mode = this.providerSelection().mode;
-      const key = await this.readKey();
-      if (mode === 'cloud' && !key) {
-        this.notice = 'No API key is stored. Opening Configure LLM Provider.';
-        void vscode.window.showInformationMessage(
-          'NeuroCode: no API key is stored. The key is saved in Secret Storage, not in settings.',
-        );
-        await this.configureProvider();
-        return;
-      }
-      this.notice =
-        'The LLM provider is configured. Schema-constrained generation is Sprint 6 (US-09). No test cases were generated.';
-      void vscode.window.showInformationMessage(
-        'NeuroCode: provider settings are ready. Test-case generation is planned for Sprint 6 (US-09).',
-      );
-    } finally {
-      this.setStatus('Idle');
-      await this.pushState();
-    }
+    await generateTestCases(this);
   }
 
   async runApproved(): Promise<void> {
@@ -213,7 +206,7 @@ export class NeuroCodeSession {
       await this.pushState();
       return;
     }
-    await config.update('provider', pick.value, vscode.ConfigurationTarget.Workspace);
+    const target = vscode.ConfigurationTarget.Workspace;
     if (pick.value === 'cloud') {
       const key = await vscode.window.showInputBox({
         title: 'NeuroCode API key',
@@ -227,6 +220,7 @@ export class NeuroCodeSession {
         void vscode.window.showErrorMessage(`NeuroCode: ${saved.message}`);
         return;
       }
+      await config.update('provider', 'cloud', target);
     } else {
       const base = await vscode.window.showInputBox({
         title: 'Local base URL',
@@ -234,13 +228,16 @@ export class NeuroCodeSession {
         value: config.get<string>('localBaseUrl') ?? 'http://127.0.0.1:11434/v1',
         ignoreFocusOut: true,
       });
-      if (base) await config.update('localBaseUrl', base, vscode.ConfigurationTarget.Workspace);
+      if (base === undefined) return;
       const model = await vscode.window.showInputBox({
         title: 'Local model',
         value: config.get<string>('localModel') ?? 'llama3.2',
         ignoreFocusOut: true,
       });
-      if (model) await config.update('localModel', model, vscode.ConfigurationTarget.Workspace);
+      if (model === undefined) return;
+      await config.update('provider', 'local', target);
+      if (base) await config.update('localBaseUrl', base, target);
+      if (model) await config.update('localModel', model, target);
     }
     const test = await vscode.window.showQuickPick(['Test connection', 'Skip'], {
       title: 'Test the LLM connection now?',
@@ -316,19 +313,46 @@ export class NeuroCodeSession {
     if (!this.workspaceRoot || !this.inventory) return;
     const relative = relativePosix(this.workspaceRoot, filePath);
     if (relative.startsWith('..') || isSkippedPath(relative)) return;
-    if (!/\.(tsx|ts|jsx|js)$/.test(relative) || relative.endsWith('.d.ts')) return;
+    const source = /\.(tsx|ts|jsx|js)$/.test(relative) && !relative.endsWith('.d.ts');
+    const spec = /(^|\/)(openapi|swagger)\.(json|ya?ml)$/i.test(relative);
+    if (!source && !spec) return;
+    this.changedFiles.add(relative);
     if (this.rescanTimer) clearTimeout(this.rescanTimer);
-    this.rescanTimer = setTimeout(() => {
-      if (!this.workspaceRoot || !this.inventory) return;
-      this.setStatus('Scanning');
-      try {
-        this.inventory = rescanFile(this.inventory, this.workspaceRoot, relative);
-        writeInventory(this.workspaceRoot, this.inventory);
-      } finally {
-        this.setStatus('Idle');
-        void this.pushState();
+    this.rescanTimer = setTimeout(() => this.flushRescan(), 250);
+  }
+
+  private flushRescan(): void {
+    const root = this.workspaceRoot;
+    const files = [...this.changedFiles];
+    this.changedFiles.clear();
+    if (!root || !this.inventory || files.length === 0) return;
+    this.setStatus('Scanning');
+    try {
+      const detection = this.detectionWithOverride();
+      const owner = (file: string) =>
+        detection.projects.find((p) => p.root !== '.' && file.startsWith(`${p.root}/`)) ??
+        detection.projects.find((p) => p.root === '.');
+      // Mounts and specs link files together, so an API change needs the whole scan.
+      const api = files.some((file) =>
+        owner(file)?.types.some((type) => type === 'express' || type === 'openapi'),
+      );
+      if (api) {
+        this.inventory = scanWorkspace(root, detection);
+      } else {
+        for (const file of files) {
+          const project = owner(file)?.root ?? '.';
+          const projectRoot = project === '.' ? root : path.join(root, project);
+          this.inventory = rescanFile(this.inventory, root, file, projectRoot);
+        }
+        this.inventory = applyEdits(this.inventory, readEdits(root));
       }
-    }, 250);
+      writeInventory(root, this.inventory);
+    } catch (err) {
+      this.notice = `Rescan failed. ${(err as Error).message}`;
+    } finally {
+      this.setStatus('Idle');
+      void this.pushState();
+    }
   }
 
   async handleRawMessage(raw: unknown): Promise<void> {
@@ -349,6 +373,28 @@ export class NeuroCodeSession {
         },
         removeApiKey: () => {
           void this.removeKey();
+        },
+        reviewArchitecture: () => {
+          void reviewArchitecture(this);
+        },
+        confirmArchitecture: () => {
+          void confirmCurrentArchitecture(this);
+        },
+        addRequirement: () => {
+          void addRequirement(this);
+        },
+        attachRequirements: () => {
+          void attachRequirements(this);
+        },
+        answerClarifications: () => {
+          void answerClarifications(this);
+        },
+        generate: () => {
+          void this.generate();
+        },
+        confirmExpected: (message) => {
+          if (message.type !== 'confirmExpected') return;
+          void confirmExpectedOutput(this, message.id);
         },
         setView: (message) => {
           if (message.type !== 'setView') return;
@@ -419,9 +465,4 @@ function detectionSummary(detection: {
       return `${where}: ${project.types.join(', ')} (${evidence || 'no evidence'}).${warning}`;
     })
     .join(' ');
-}
-
-function pathJoin(root: string, child: string): string {
-  const separator = root.includes('\\') ? '\\' : '/';
-  return `${root}${separator}${child.split('/').join(separator)}`;
 }

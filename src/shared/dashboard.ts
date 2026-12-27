@@ -1,4 +1,12 @@
-export type DashboardView = 'overview' | 'inventory' | 'provider';
+export const DASHBOARD_VIEWS = [
+  'overview',
+  'inventory',
+  'architecture',
+  'cases',
+  'provider',
+] as const;
+
+export type DashboardView = (typeof DASHBOARD_VIEWS)[number];
 
 export type PipelineStatus = 'Idle' | 'Scanning' | 'Generating' | 'Running' | 'Completed';
 
@@ -16,6 +24,29 @@ export interface DashboardInventorySummary {
   navigation: number;
   units: number;
   skipped: number;
+  endpoints: number;
+}
+
+export interface DashboardArchitecture {
+  confirmed: boolean;
+  errors: string[];
+  units: number;
+  integrations: number;
+  unverified: string[];
+  notInFile: string[];
+  uncovered: string[];
+}
+
+export interface DashboardCase {
+  id: string;
+  title: string;
+  category: string;
+  target: string;
+  expected: string;
+  requirements: string[];
+  status: string;
+  expectedConfirmed: boolean;
+  warning?: string;
 }
 
 export interface DashboardState {
@@ -31,7 +62,10 @@ export interface DashboardState {
   projects: DashboardProject[];
   inventory?: DashboardInventorySummary;
   privacyNote: string;
+  architecture?: DashboardArchitecture;
+  requirements: { total: number; openQuestions: number };
+  cases: DashboardCase[];
 }
 
 export const PRIVACY_NOTE =
-  'API keys stay in VS Code Secret Storage and are not written to settings. Scanning is local. Test generation, which can send project data to an LLM, is Sprint 6. Until then NeuroCode does not send source code anywhere.';
+  'API keys stay in VS Code Secret Storage. Scanning is local. Generating test cases sends the selected source snippets and requirements to the configured model, with secrets redacted; a cloud model asks you first.';

@@ -90,6 +90,15 @@
     "feature": {
       "type": "string"
     },
+    "integration": {
+      "type": "string"
+    },
+    "contradiction": {
+      "type": "string"
+    },
+    "expectedConfirmed": {
+      "type": "boolean"
+    },
     "unverified": {
       "type": "boolean"
     },

@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { ApiEndpoint, endpointSymbol } from './apiTypes';
 import { toPosix } from './paths';
 import { ExtractedUnit } from './extractUnits';
 import { emptyInventory, Inventory, scanSourceFiles, SkippedFile, WebRoute } from './webScanner';
@@ -17,7 +18,7 @@ export function writeInventory(workspaceRoot: string, inventory: Inventory): str
   const document: InventoryDocument = { ...inventory, scannedAt: new Date().toISOString() };
   fs.writeFileSync(temporary, `${JSON.stringify(document, null, 2)}\n`);
   try {
-    if (fs.existsSync(target)) fs.rmSync(target);
+    // rename replaces the old file in one step, so a crash never leaves no inventory.
     fs.renameSync(temporary, target);
   } catch {
     fs.copyFileSync(temporary, target);
@@ -31,7 +32,8 @@ export function readInventory(workspaceRoot: string): InventoryDocument | undefi
   if (!fs.existsSync(target)) return undefined;
   const parsed: unknown = JSON.parse(fs.readFileSync(target, 'utf8'));
   if (!parsed || typeof parsed !== 'object') return undefined;
-  return parsed as InventoryDocument;
+  // Inventories written before the API scanner have no endpoints array.
+  return { endpoints: [], ...(parsed as object) } as unknown as InventoryDocument;
 }
 
 /** Replaces inventory entries that came from one file. A missing file drops those entries. */
@@ -39,12 +41,13 @@ export function rescanFile(
   inventory: Inventory,
   workspaceRoot: string,
   relativeFile: string,
+  projectRoot: string = workspaceRoot,
 ): Inventory {
   const file = toPosix(relativeFile);
   const kept = stripFile(inventory, file);
   const full = path.join(workspaceRoot, file);
   if (!fs.existsSync(full)) return kept;
-  const partial = scanSourceFiles(workspaceRoot, [full]);
+  const partial = scanSourceFiles(workspaceRoot, [full], projectRoot);
   return mergeInventory(kept, partial);
 }
 
@@ -56,6 +59,7 @@ export function mergeInventory(left: Inventory, right: Inventory): Inventory {
     navigation: [...left.navigation, ...right.navigation],
     units: dedupeUnits([...left.units, ...right.units]),
     skipped: dedupeSkipped([...left.skipped, ...right.skipped]),
+    endpoints: dedupeEndpoints([...left.endpoints, ...right.endpoints]),
   };
 }
 
@@ -67,6 +71,7 @@ function stripFile(inventory: Inventory, file: string): Inventory {
     navigation: inventory.navigation.filter((item) => item.file !== file),
     units: inventory.units.filter((unit) => unit.file !== file),
     skipped: inventory.skipped.filter((item) => item.file !== file),
+    endpoints: inventory.endpoints.filter((item) => item.file !== file),
   };
 }
 
@@ -95,6 +100,11 @@ function dedupeUnits(units: ExtractedUnit[]): ExtractedUnit[] {
   return result.sort((left, right) => left.symbol.localeCompare(right.symbol));
 }
 
+function dedupeEndpoints(endpoints: ApiEndpoint[]): ApiEndpoint[] {
+  const seen = new Map(endpoints.map((item) => [`${endpointSymbol(item)}|${item.file}`, item]));
+  return [...seen.values()].sort((a, b) => endpointSymbol(a).localeCompare(endpointSymbol(b)));
+}
+
 function dedupeSkipped(items: SkippedFile[]): SkippedFile[] {
   const seen = new Set<string>();
   const result: SkippedFile[] = [];
@@ -114,6 +124,7 @@ export function inventoryCounts(inventory: Inventory): {
   navigation: number;
   units: number;
   skipped: number;
+  endpoints: number;
 } {
   return {
     routes: inventory.routes.length,
@@ -122,6 +133,7 @@ export function inventoryCounts(inventory: Inventory): {
     navigation: inventory.navigation.length,
     units: inventory.units.length,
     skipped: inventory.skipped.length,
+    endpoints: inventory.endpoints.length,
   };
 }
 

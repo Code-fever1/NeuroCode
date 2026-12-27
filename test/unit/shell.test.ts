@@ -4,6 +4,16 @@ import { dashboardHtml } from '../../src/panel/dashboardHtml';
 import { dispatchWebviewMessage, parseIncomingMessage } from '../../src/panel/messages';
 import { buildDashboardState } from '../../src/panel/state';
 
+const others = () => ({
+  reviewArchitecture: () => undefined,
+  confirmArchitecture: () => undefined,
+  addRequirement: () => undefined,
+  attachRequirements: () => undefined,
+  answerClarifications: () => undefined,
+  generate: () => undefined,
+  confirmExpected: () => undefined,
+});
+
 describe('status bar and dashboard messages', () => {
   it('formats every pipeline state, including the failure count', () => {
     expect(formatStatusBar('Idle')).toBe('NeuroCode: Idle');
@@ -40,6 +50,7 @@ describe('status bar and dashboard messages', () => {
       testConnection: () => seen.push('test'),
       removeApiKey: () => seen.push('remove'),
       setView: () => seen.push('view'),
+      ...others(),
     };
     expect(dispatchWebviewMessage({ type: 'scanProject' }, handlers, () => undefined)).toBe(true);
     expect(seen).toEqual(['scan']);
@@ -61,11 +72,17 @@ describe('status bar and dashboard messages', () => {
       setView: () => {
         count += 1;
       },
+      ...others(),
     };
     for (let index = 0; index < 1000; index += 1) {
       dispatchWebviewMessage({ type: 'setView', view: 'inventory' }, handlers, () => undefined);
     }
     expect(count).toBe(1000);
+  });
+
+  it('accepts a case confirmation only for a well-formed id', () => {
+    expect(parseIncomingMessage({ type: 'confirmExpected', id: 'TC-UNIT-3' }).ok).toBe(true);
+    expect(parseIncomingMessage({ type: 'confirmExpected', id: '../x' }).ok).toBe(false);
   });
 
   it('puts a nonce on the only script and does not load a remote script', () => {

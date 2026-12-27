@@ -10,6 +10,7 @@ import {
   SyntaxKind,
 } from 'ts-morph';
 import { ExtractedUnit, extractUnits } from './extractUnits';
+import { ApiEndpoint } from './apiTypes';
 import { isSkippedPath, relativePosix, SKIP_DIRECTORIES } from './paths';
 import { firstSyntaxError } from './syntax';
 
@@ -64,6 +65,7 @@ export interface Inventory {
   navigation: NavElement[];
   units: ExtractedUnit[];
   skipped: SkippedFile[];
+  endpoints: ApiEndpoint[];
 }
 
 const SOURCE_FILE = /\.(tsx|ts|jsx|js)$/;
@@ -74,7 +76,15 @@ export function scanWebProject(workspaceRoot: string): Inventory {
   return scanSourceFiles(workspaceRoot, listSourceFiles(workspaceRoot));
 }
 
-export function scanSourceFiles(workspaceRoot: string, files: readonly string[]): Inventory {
+/**
+ * `workspaceRoot` is what file paths are stored against. `projectRoot` is what routes are
+ * derived from, so a child project keeps URLs such as `/register` and paths that open.
+ */
+export function scanSourceFiles(
+  workspaceRoot: string,
+  files: readonly string[],
+  projectRoot: string = workspaceRoot,
+): Inventory {
   const routes: WebRoute[] = [];
   const forms: WebForm[] = [];
   const navigation: NavElement[] = [];
@@ -106,11 +116,12 @@ export function scanSourceFiles(workspaceRoot: string, files: readonly string[])
       continue;
     }
 
-    const appRoute = routeFromAppPage(file);
+    const inProject = relativePosix(projectRoot, full);
+    const appRoute = routeFromAppPage(inProject);
     if (appRoute) {
       routes.push({ kind: 'app-router', file, line: 1, ...appRoute });
     }
-    const pagesRoute = routeFromPagesFile(file);
+    const pagesRoute = routeFromPagesFile(inProject);
     if (pagesRoute) {
       routes.push({ kind: 'pages-router', file, line: 1, ...pagesRoute });
     }
@@ -126,11 +137,19 @@ export function scanSourceFiles(workspaceRoot: string, files: readonly string[])
     units.push(...extractUnits(sourceFile, file));
   }
 
-  return sortInventory({ version: 1, routes, forms, navigation, units, skipped });
+  return sortInventory({ version: 1, routes, forms, navigation, units, skipped, endpoints: [] });
 }
 
 export function emptyInventory(): Inventory {
-  return { version: 1, routes: [], forms: [], navigation: [], units: [], skipped: [] };
+  return {
+    version: 1,
+    routes: [],
+    forms: [],
+    navigation: [],
+    units: [],
+    skipped: [],
+    endpoints: [],
+  };
 }
 
 export function routeFromAppPage(

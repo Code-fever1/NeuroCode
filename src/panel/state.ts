@@ -1,7 +1,13 @@
 import { WorkspaceDetection } from '../scanner/detectProjectType';
 import { Inventory } from '../scanner/webScanner';
 import { inventoryCounts } from '../scanner/inventory';
-import { DashboardState, DashboardView, PRIVACY_NOTE } from '../shared/dashboard';
+import {
+  DashboardArchitecture,
+  DashboardCase,
+  DashboardState,
+  DashboardView,
+  PRIVACY_NOTE,
+} from '../shared/dashboard';
 import { formatStatusBar } from '../extension/statusText';
 import { PipelineStatus } from '../shared/dashboard';
 
@@ -16,6 +22,9 @@ export function buildDashboardState(input: {
   keyConfigured: boolean;
   detection?: WorkspaceDetection;
   inventory?: Inventory;
+  architecture?: DashboardArchitecture;
+  requirements?: DashboardState['requirements'];
+  cases?: DashboardCase[];
 }): DashboardState {
   return {
     statusLabel: formatStatusBar(input.status, input.failures ?? 0),
@@ -35,5 +44,8 @@ export function buildDashboardState(input: {
     })),
     inventory: input.inventory ? inventoryCounts(input.inventory) : undefined,
     privacyNote: PRIVACY_NOTE,
+    architecture: input.architecture,
+    requirements: input.requirements ?? { total: 0, openQuestions: 0 },
+    cases: input.cases ?? [],
   };
 }

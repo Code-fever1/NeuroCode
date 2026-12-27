@@ -25,6 +25,7 @@ export class InventoryTreeProvider implements vscode.TreeDataProvider<InventoryT
         : vscode.TreeItemCollapsibleState.None,
     );
     item.id = node.id;
+    if (node.editKey) item.contextValue = 'neurocodeElement';
     item.description = node.description;
     item.tooltip = node.tooltip ?? node.label;
     if (node.file && node.line && this.workspaceRoot) {

@@ -32,7 +32,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       response = await this.fetchImpl(url, {
         method: 'POST',
         headers,
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(request.timeoutMs ?? 8000),
         body: JSON.stringify({
           model: request.model ?? this.options.model,
           temperature: request.temperature ?? 0,

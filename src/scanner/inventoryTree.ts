@@ -1,3 +1,5 @@
+import { endpointSymbol } from './apiTypes';
+import { endpointKey, routeKey, unitKey } from './inventoryEdits';
 import { Inventory } from './webScanner';
 
 export interface InventoryTreeNode {
@@ -7,13 +9,12 @@ export interface InventoryTreeNode {
   tooltip?: string;
   file?: string;
   line?: number;
+  /** Set on elements the user can edit or remove (FR-12). */
+  editKey?: string;
   children?: InventoryTreeNode[];
 }
 
-/**
- * Groups a web inventory by page, with field and navigation counts.
- * API endpoints are not included; that scanner is Sprint 5 (US-05, US-06).
- */
+/** Groups the inventory by page, API endpoint and unit, with counts (FR-13). */
 export function buildInventoryTree(inventory: Inventory): InventoryTreeNode[] {
   const routedFiles = new Set(inventory.routes.map((route) => route.file));
   const pages: InventoryTreeNode[] = inventory.routes.map((route) => {
@@ -45,6 +46,7 @@ export function buildInventoryTree(inventory: Inventory): InventoryTreeNode[] {
       label: route.path,
       description: `${route.kind} · ${fields.length} fields · ${navigation.length} navigation`,
       tooltip: `${route.file}:${route.line}`,
+      editKey: routeKey(route),
       file: route.file,
       line: route.line,
       children,
@@ -54,6 +56,7 @@ export function buildInventoryTree(inventory: Inventory): InventoryTreeNode[] {
   const sharedNavigation = inventory.navigation.filter((item) => !routedFiles.has(item.file));
   const units: InventoryTreeNode[] = inventory.units.map((unit) => ({
     id: `unit:${unit.symbol}`,
+    editKey: unitKey(unit.symbol),
     label: unit.name,
     description: `${unit.kind} · ${unit.signature}`,
     tooltip: unit.callDependencies.length
@@ -85,6 +88,26 @@ export function buildInventoryTree(inventory: Inventory): InventoryTreeNode[] {
         description: item.text,
         file: item.file,
         line: item.line,
+      })),
+    });
+  }
+  if (inventory.endpoints.length > 0) {
+    nodes.push({
+      id: 'endpoints',
+      label: `API endpoints (${inventory.endpoints.length})`,
+      description: `${inventory.endpoints.length}`,
+      children: inventory.endpoints.map((endpoint) => ({
+        id: `endpoint:${endpoint.method} ${endpoint.path}:${endpoint.file}`,
+        editKey: endpointKey(endpoint),
+        label: endpointSymbol(endpoint),
+        description: endpoint.unresolved
+          ? `unresolved: ${endpoint.unresolved}`
+          : [endpoint.source, endpoint.handler?.split('#')[1]].filter(Boolean).join(' · '),
+        tooltip: endpoint.services.length
+          ? `services ${endpoint.services.join(', ')}`
+          : endpointSymbol(endpoint),
+        file: endpoint.file || undefined,
+        line: endpoint.line,
       })),
     });
   }

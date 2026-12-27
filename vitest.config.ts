@@ -12,6 +12,11 @@ export default defineConfig({
         'src/schema/**/*.ts',
         'src/security/**/*.ts',
         'src/llm/**/*.ts',
+        'src/adapters/**/*.ts',
+        'src/architecture/**/*.ts',
+        'src/generation/**/*.ts',
+        'src/requirements/**/*.ts',
+        'src/storage/**/*.ts',
       ],
       thresholds: {
         lines: 70,

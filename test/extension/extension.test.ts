@@ -1,5 +1,5 @@
 import * as assert from 'node:assert/strict';
-import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
@@ -13,6 +13,11 @@ const COMMANDS = [
   'neurocode.configureLlmProvider',
   'neurocode.removeLlmApiKey',
   'neurocode.testLlmConnection',
+  'neurocode.reviewArchitecture',
+  'neurocode.confirmArchitecture',
+  'neurocode.addRequirement',
+  'neurocode.attachRequirements',
+  'neurocode.addInventoryElement',
 ];
 
 interface NeuroCodeApi {
@@ -23,7 +28,8 @@ interface NeuroCodeApi {
   getStatusHistory(): string[];
   getDashboardState(): Promise<{
     projects: Array<{ types: string[] }>;
-    inventory?: { routes: number };
+    inventory?: { routes: number; units: number };
+    architecture?: { confirmed: boolean; units: number };
     provider: { keyConfigured: boolean };
   }>;
   testConnection(): Promise<{ ok: boolean; message: string }>;
@@ -52,6 +58,39 @@ describe('NeuroCode extension', () => {
     assert.ok((after.inventory?.routes ?? 0) >= 9);
     assert.match(api.getStatusText(), /Idle/);
     assert.ok(api.getStatusHistory().some((line) => line.includes('Scanning')));
+  });
+
+  it('creates and confirms an architecture file from the scan', async () => {
+    const folder = vscode.workspace.workspaceFolders![0].uri.fsPath;
+    await vscode.commands.executeCommand('neurocode.reviewArchitecture');
+    assert.equal((await api.getDashboardState()).architecture?.confirmed, false);
+    await vscode.commands.executeCommand('neurocode.confirmArchitecture');
+    const state = await api.getDashboardState();
+    assert.equal(state.architecture?.confirmed, true);
+    assert.ok((state.architecture?.units ?? 0) > 0);
+    assert.ok(existsSync(path.join(folder, '.neurocode', 'project.json')));
+    assert.equal(vscode.window.activeTextEditor?.document.fileName.endsWith('.json'), true);
+  });
+
+  it('rescans a changed file and jumps to its source line', async () => {
+    const folder = vscode.workspace.workspaceFolders![0].uri.fsPath;
+    const added = path.join(folder, 'src', 'lib', 'zzWatched.ts');
+    const units = async () => (await api.getDashboardState()).inventory?.units ?? 0;
+    const before = await units();
+    try {
+      // The watcher can still be starting just after activation, so save again until it sees one.
+      const save = () =>
+        writeFileSync(added, 'export function watched(): number {\n  return 1;\n}\n');
+      await until(async () => (await units()) === before + 1, save);
+      const uri = vscode.Uri.file(added);
+      await vscode.commands.executeCommand('vscode.open', uri, {
+        selection: new vscode.Range(0, 0, 0, 0),
+      });
+      assert.equal(vscode.window.activeTextEditor?.document.uri.fsPath, uri.fsPath);
+    } finally {
+      rmSync(added, { force: true });
+    }
+    await until(async () => (await units()) === before);
   });
 
   it('stores an API key only in SecretStorage', async () => {
@@ -101,6 +140,16 @@ describe('NeuroCode extension', () => {
     await vscode.commands.executeCommand('neurocode.openDashboard');
   });
 });
+
+async function until(done: () => Promise<boolean>, retry?: () => void): Promise<void> {
+  const deadline = Date.now() + 25_000;
+  while (!(await done())) {
+    assert.ok(Date.now() < deadline, 'timed out');
+    retry?.();
+    // Longer than the 250 ms rescan debounce, so repeated saves do not keep postponing it.
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
 
 function workspaceContains(root: string, secret: string): boolean {
   const stack = [root];

@@ -1,6 +1,14 @@
 import * as vscode from 'vscode';
 import { DashboardPanel } from '../panel/dashboardPanel';
 import { DashboardState } from '../shared/dashboard';
+import { InventoryTreeNode } from '../scanner/inventoryTree';
+import {
+  confirmCurrentArchitecture,
+  recordProjectDetails,
+  reviewArchitecture,
+} from './architectureFlow';
+import { addRequirement, answerClarifications, attachRequirements } from './generationFlow';
+import { addInventoryElement, editInventoryElement, removeInventoryElement } from './inventoryFlow';
 import { InventoryTreeProvider } from './inventoryView';
 import { NeuroCodeSession } from './session';
 
@@ -46,6 +54,22 @@ export async function activate(context: vscode.ExtensionContext): Promise<NeuroC
   register('neurocode.configureLlmProvider', () => session!.configureProvider());
   register('neurocode.removeLlmApiKey', () => session!.removeKey());
   register('neurocode.testLlmConnection', () => session!.testConnectionCommand());
+  register('neurocode.reviewArchitecture', () => reviewArchitecture(session!));
+  register('neurocode.confirmArchitecture', () => confirmCurrentArchitecture(session!));
+  register('neurocode.recordProjectDetails', () => recordProjectDetails(session!));
+  register('neurocode.addRequirement', () => addRequirement(session!));
+  register('neurocode.attachRequirements', () => attachRequirements(session!));
+  register('neurocode.answerClarifications', () => answerClarifications(session!));
+  register('neurocode.addInventoryElement', () => addInventoryElement(session!));
+  context.subscriptions.push(
+    vscode.commands.registerCommand('neurocode.editInventoryElement', (node?: InventoryTreeNode) =>
+      editInventoryElement(session!, node),
+    ),
+    vscode.commands.registerCommand(
+      'neurocode.removeInventoryElement',
+      (node?: InventoryTreeNode) => removeInventoryElement(session!, node),
+    ),
+  );
 
   dashboard.onMessage((raw) => {
     void session?.handleRawMessage(raw);
@@ -53,7 +77,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<NeuroC
 
   if (workspaceRoot) {
     const watcher = vscode.workspace.createFileSystemWatcher(
-      new vscode.RelativePattern(workspaceRoot, '**/*.{ts,tsx,js,jsx}'),
+      new vscode.RelativePattern(workspaceRoot, '**/*.{ts,tsx,js,jsx,json,yaml,yml}'),
     );
     const queue = (uri: vscode.Uri) => session?.queueRescan(uri.fsPath);
     context.subscriptions.push(
