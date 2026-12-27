@@ -4,7 +4,7 @@ NeuroCode is a Visual Studio Code extension for students, freelancers, and small
 
 Phase 1 does not drive a browser and does not run end-to-end or system tests. The approved scope is Software Requirements Specification version 1.9 (29 November 2026), group F26SE041, University of Central Punjab.
 
-This repository version is **0.0.4**. It contains the work the SRS describes as Sprint 1, Sprint 2, Sprint 3, and the in-progress Sprint 4. The SRS reserves `v0.1.0` for the Sprint 8 mid-term release, so this package is not that release.
+This repository version is **0.0.6**. It contains the work the SRS describes as Sprints 1 to 3, most of Sprint 4, and Sprints 5 and 6. The SRS reserves `v0.1.0` for the Sprint 8 mid-term release, so this package is not that release.
 
 The commits on `main` before 4 October 2026 are an early scaffold. That scaffold included a browser and HTTP runner. SRS v1.9 removed browser and end-to-end testing from Phase 1. Those runners are not part of this version.
 
@@ -26,7 +26,7 @@ Repository: https://github.com/Code-fever1/NeuroCode
 - Activity-bar **NeuroCode** icon and the inventory tree.
 - Command palette: Scan Project, Generate Test Cases, Run Approved Tests, Rerun Failed Tests, Open Dashboard, Export Report, Configure LLM Provider, Remove LLM API Key, Test LLM Connection.
 - Status bar text: Idle, Scanning, Generating, Running, and Completed with n failures. Scan and the later-sprint commands move the status. A completed test run, which is what sets the failure count, arrives with the Vitest runner in Sprint 9.
-- React dashboard in an editor tab. It follows the VS Code light, dark, and high-contrast theme variables, restores the last tab (Overview, Inventory, or Provider), and loads no remote scripts.
+- React dashboard in an editor tab. It follows the VS Code light, dark, and high-contrast theme variables, restores the last tab (Overview, Inventory, Architecture, Test cases, or Provider), and loads no remote scripts.
 - Project-type detection for Next.js, React with Vite, Express, and an OpenAPI document, including a workspace that contains one web folder and one API folder. The setting `neurocode.projectTypeOverride` replaces detection for a single-project workspace. An unsupported folder gets a warning that names the override setting.
 - LLM provider settings for a cloud model or a local OpenAI-compatible model (the local default is Ollama at `http://127.0.0.1:11434/v1`). The API key is stored in VS Code Secret Storage. It is not a setting, and it is not written into `.neurocode/` or the dashboard state. Empty and whitespace-only keys are rejected. A key can be removed.
 - Web scanner for a React or Next.js project: App Router pages (route groups and dynamic segments), Pages Router pages, React Router `<Route path>`, forms and field constraints, links and buttons, and exported functions, hooks, validators, and utilities with signatures and call dependencies.
@@ -34,11 +34,18 @@ Repository: https://github.com/Code-fever1/NeuroCode
 - JSON Schema for a test case and for `.neurocode/architecture.json`, with validators and an architecture cross-check.
 - Spikes for ts-morph unit extraction, the Vitest Node API, and schema-constrained LLM output. With no API key, tests use the mock provider.
 
+Added for Sprints 5 and 6 (details and limits in `docs/backlog/sprint-5-6-status.md`):
+
+- OpenAPI 3.0 and 3.1 parsing with `$ref` resolution, and Express route, handler and service discovery.
+- Adding, editing and removing inventory elements by hand.
+- A project-type adapter registry.
+- The architecture file: supplied, built from a Markdown outline, or generated from the scan, then confirmed.
+- Requirements typed or attached (`.md`, `.txt`), with clarification questions.
+- Grounded unit and integration test cases saved to `.neurocode/plans/draft.json`, validated, repaired once, de-duplicated, and marked when unverified or contradicting a requirement.
+
 ## What is not in this version
 
-Generate Test Cases, Run Approved Tests, Rerun Failed Tests, and Export Report are registered, and they explain which later sprint implements them. They do not call a model to build a plan, and they do not run Vitest on the project under test.
-
-Also not started: OpenAPI parsing, Express route extraction, the architecture-file confirmation flow, review and approval, plan files, the product Vitest runner, the results view, reports, and the pilot. The ordered list is `docs/backlog/product-backlog.md`. Sprint 4's remaining items are in `docs/backlog/sprint-4-status.md`.
+Run Approved Tests, Rerun Failed Tests, and Export Report are registered and explain which later sprint implements them. Nothing runs Vitest on the project under test yet. Also not started: the review and approval screen, the coverage matrix, the results view, reports, and the pilot. The ordered list is `docs/backlog/product-backlog.md`.
 
 ## Requirements
 
@@ -61,7 +68,7 @@ In VS Code or Cursor:
 3. In the Extension Development Host, open `fixtures/NC-Shop` or `fixtures/NC-API` (File → Open Folder).
 4. Click the NeuroCode icon, or run **NeuroCode: Scan Project** and **NeuroCode: Open Dashboard**.
 
-On NC-Shop the scan lists the nine routes in `fixtures/NC-Shop/README.md`, the registration, login, and checkout fields, and the units in `src/lib`. On NC-API the scan reports Express and the OpenAPI document. It does not yet list operations. That is Sprint 5.
+On NC-Shop the scan lists the nine routes in `fixtures/NC-Shop/README.md`, the registration, login, and checkout fields, and the units in `src/lib`. On NC-API the scan reports Express and the OpenAPI document. It lists `GET /health` and `POST /orders` with the handler and service behind them.
 
 ## Settings
 
@@ -80,7 +87,7 @@ There is no setting for the API key. **NeuroCode: Configure LLM Provider** asks 
 
 ## Privacy
 
-Scanning, the inventory, the dashboard, and the tree stay on the machine. The API key is not written to settings, logs, plans, or `.neurocode/`. Test generation, which can send project data to an LLM, is Sprint 6 and is not called by this version. The dashboard states that. A local model is available so generation can stay off the network once that sprint lands. The README is the disclosure the SRS asks for. The first-run walkthrough is Sprint 14 (US-27).
+Scanning, the inventory, the dashboard, and the tree stay on the machine. The API key is not written to settings, logs, plans, or `.neurocode/`. **Generate Test Cases** sends the selected source snippets and requirements to the configured model, with secrets redacted, and asks first when the model is a cloud one. A local model keeps generation off the network. A payload preview, `.neurocodeignore` and a privacy mode are Sprint 7. The first-run walkthrough is Sprint 14 (US-27).
 
 ## Tests
 
@@ -96,7 +103,7 @@ npm run test:extension
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `test/unit`        | Detection, web scanner, unit extraction, inventory read/write and rescan, schemas, redaction, status text, dashboard messages, CSP, AST spike |
 | `test/integration` | Mock LLM to schema repair to unverified target. Vitest Node API on a temporary test file                                                      |
-| `test/extension`   | Extension host on `fixtures/NC-Shop`: command registration, detection, scan, Secret Storage, status bar                                       |
+| `test/extension`   | Extension host on `fixtures/NC-Shop`: commands, detection, scan, architecture, file watcher, Secret Storage                                   |
 
 CI (`.github/workflows/ci.yml`) runs lint, Prettier, the TypeScript check, Vitest with coverage, the extension tests, and `vsce package` on Ubuntu, Windows, and macOS.
 
@@ -119,14 +126,14 @@ Coverage for the scanner, schema, LLM, and redaction modules is reported against
 | US-04 / FR-08, FR-09, FR-61 | In progress | `src/scanner/webScanner.ts`, `src/scanner/extractUnits.ts`                                   | `test/unit/webScanner.test.ts`, `test/unit/extractUnits.test.ts`                                               |
 | US-07 / FR-13, FR-14        | In progress | `src/scanner/inventory.ts`, `src/scanner/inventoryTree.ts`, `src/extension/inventoryView.ts` | `test/unit/inventory.test.ts`, tree assertions in `test/unit/webScanner.test.ts`                               |
 
-Stories from Sprint 5 onward are not started, except the schema and the spikes those stories will call. `docs/backlog/sprint-plan.md` is the full plan.
+Sprints 5 and 6 (US-05, US-06, US-34, US-35, US-09, US-10) are code complete and not yet merged; see `docs/backlog/sprint-5-6-status.md`. Later stories are not started. `docs/backlog/sprint-plan.md` is the full plan.
 
 ## Fixture projects
 
 | Fixture            | What it is                                                                                                               |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------ |
 | `fixtures/NC-Shop` | Next.js shop. Routes, forms, and units are listed in its README, including two seeded defects that are not executed yet. |
-| `fixtures/NC-API`  | Express service and an OpenAPI 3.1 document. Detection works. Parsing and the seeded order defect are later sprints.     |
+| `fixtures/NC-API`  | Express service and an OpenAPI 3.1 document. Detection and scanning work. The seeded order defect is not executed yet.   |
 
 ## Scripts
 
@@ -149,7 +156,7 @@ Stories from Sprint 5 onward are not started, except the schema and the spikes t
 - `docs/research/` — competitor analysis and the n = 17 survey
 - `docs/architecture/` — pipeline, components, schemas
 - `docs/spikes/` — what the three spikes do and do not do
-- `docs/backlog/` — product backlog, sprint plan, Sprint 4 status, admin steps
+- `docs/backlog/` — product backlog, sprint plan, sprint status, admin steps
 - `CHANGELOG.md`
 
 ## License

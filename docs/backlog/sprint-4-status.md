@@ -41,4 +41,6 @@ US-07:
 - The 300-file check uses generated one-line modules, not a 300-file application with real dependencies. `node_modules`, `dist`, `.next`, and `.git` are skipped.
 - Jump-to-source and the file watcher are not covered by the VS Code extension test. The extension test does scan NC-Shop and checks that at least 9 routes come back.
 
+Update, 27 December 2026: the API endpoint group and manual inventory changes now exist (see [sprint-5-6-status.md](sprint-5-6-status.md)), and the extension test covers the file watcher and opening a source file. The component-library forms item and the 300-file measurement remain.
+
 US-04 and US-07 are therefore **in progress**, not Done. They are not waiting on a carry-over from Sprint 3. The remaining work is the list above.

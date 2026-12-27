@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.6
+
+- Added OpenAPI and Express scanning, manual inventory changes, the adapter registry and the architecture file workflow (Sprint 5).
+- Added requirements input, grounded unit and integration case generation, validation and expected-output confirmation (Sprint 6).
+- Fixed: a mixed workspace reported a phantom root project; child-project paths did not open; a debounced rescan kept only the last changed file; the provider mode changed even when the key prompt was cancelled; the inventory write was not atomic.
+- Fixed CI on Windows (line endings) and Ubuntu (no display).
+
 ## 0.0.4
 
 Sprint 1 to 3 of the approved SRS (v1.9), and the started Sprint 4 scanner.

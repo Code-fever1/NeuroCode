@@ -28,13 +28,18 @@ The file has three arrays. This is the example from the SRS:
 }
 ```
 
-`units[].kind` is `function`, `hook`, `validator`, `handler`, or `service`, matching the SRS. The scanner can also label a helper as `utility` (for example `formatPrice`). Mapping a utility into the architecture file is part of US-35, which is not in this increment. Until then, treat a utility as a `function` if you write the file by hand.
+`units[].kind` is `function`, `hook`, `validator`, `handler`, or `service`. A `utility` found by the scanner is written as `function`.
 
-`validateArchitectureFile` checks the schema. `crossCheckArchitecture(file, inventorySymbols)` does the inventory comparison the SRS describes:
+`validateArchitectureFile` checks the schema. `crossCheckArchitecture(file, inventorySymbols)` compares it with the inventory:
 
 - A unit whose `symbol` is not in the inventory is reported as unverified.
 - An inventory symbol that is missing from `units[]` is reported as not in the architecture file.
 - A repeated unit `id` is reported as a duplicate.
 - An integration is unverified when one of its `modules` is neither a unit id in the file nor an inventory symbol.
 
-The extension does not yet ingest, generate, or ask the user to confirm this file. That workflow is US-35 (Sprint 5): generation must not start on an unconfirmed file, and every unit and integration without an approved case is flagged Uncovered (FR-57 to FR-60). The validator is here so that story can call it without inventing a second schema.
+## Workflow
+
+1. **NeuroCode: Review Architecture File** opens the file. If there is none, it is built from `.neurocode/architecture.md` (headings are features, `file#name` bullets are units, `a#x -> b#y (mocks: fs)` bullets are integrations) or generated from the scan.
+2. A file that lists only features gets its units derived from the scan.
+3. **NeuroCode: Confirm Architecture File** records a hash in `.neurocode/project.json`. Generation is blocked until the current file content is the confirmed one (FR-58).
+4. A unit or integration with no approved case is reported as uncovered (FR-59).
