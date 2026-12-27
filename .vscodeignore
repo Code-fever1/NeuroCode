@@ -1,0 +1,25 @@
+.vscode/**
+.vscode-test/**
+src/**
+test/**
+fixtures/**
+docs/**
+.github/**
+coverage/**
+out/**
+Document Files/**
+**/*.map
+**/*.ts
+eslint.config.mjs
+vitest.config.ts
+esbuild.mjs
+tsconfig.json
+tsconfig.extension-test.json
+AGENTS.md
+webview/src/**
+webview/tsconfig.json
+*.vsix
+.prettierrc.json
+.prettierignore
+.editorconfig
+.vscodeignore

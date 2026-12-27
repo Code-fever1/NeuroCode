@@ -1,0 +1,9 @@
+dist
+out
+node_modules
+coverage
+.vscode-test
+package-lock.json
+Document Files
+*.vsix
+LICENSE

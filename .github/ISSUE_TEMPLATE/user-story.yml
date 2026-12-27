@@ -1,0 +1,90 @@
+name: User story
+description: A product backlog story (US-xx)
+title: 'US-00: '
+labels:
+  - story
+body:
+  - type: input
+    id: story
+    attributes:
+      label: Story ID
+      description: For example US-04
+      placeholder: US-04
+    validations:
+      required: true
+  - type: input
+    id: backlog
+    attributes:
+      label: Backlog ID
+      description: For example PB-04
+      placeholder: PB-04
+    validations:
+      required: true
+  - type: dropdown
+    id: epic
+    attributes:
+      label: Epic
+      options:
+        - EP-01 Extension Shell & IDE Integration
+        - EP-02 Project Detection & Structure Scanning
+        - EP-03 AI Test Case Generation
+        - EP-04 Test Plan Review & Management
+        - EP-05 Test Execution Engines
+        - EP-06 Results Dashboard & Evidence
+        - EP-07 Reporting & Rerun
+        - EP-08 Configuration, Security & Privacy
+        - EP-09 Packaging, Quality & Pilot Evaluation
+    validations:
+      required: true
+  - type: textarea
+    id: story-text
+    attributes:
+      label: User story
+      description: As a [user], I want [feature] so that [benefit].
+      placeholder: As a developer, I want ...
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Testable shall statements from the SRS acceptance card.
+    validations:
+      required: true
+  - type: input
+    id: points
+    attributes:
+      label: Story points
+      placeholder: '3'
+    validations:
+      required: true
+  - type: input
+    id: focal
+    attributes:
+      label: Focal person
+    validations:
+      required: true
+  - type: dropdown
+    id: sprint
+    attributes:
+      label: Sprint
+      options:
+        - Backlog
+        - Sprint 1
+        - Sprint 2
+        - Sprint 3
+        - Sprint 4
+        - Sprint 5
+        - Sprint 6
+        - Sprint 7
+        - Sprint 8
+        - Sprint 9
+        - Sprint 10
+        - Sprint 11
+        - Sprint 12
+        - Sprint 13
+        - Sprint 14
+        - Sprint 15
+        - Sprint 16
+    validations:
+      required: true

@@ -1,0 +1,16 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://neurocode.dev/schemas/test-case-batch.schema.json",
+  "title": "NeuroCode test-case batch",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["cases"],
+  "properties": {
+    "cases": {
+      "type": "array",
+      "items": {
+        "$ref": "https://neurocode.dev/schemas/test-case.schema.json"
+      }
+    }
+  }
+}
