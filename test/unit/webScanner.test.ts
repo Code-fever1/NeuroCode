@@ -118,7 +118,7 @@ describe('scanWebProject on NC-Shop', () => {
     expect(register?.file).toBe('app/register/page.tsx');
     expect(register?.children?.some((child) => child.label === 'username')).toBe(true);
     const units = tree.find((node) => node.id === 'units');
-    expect(units?.label).toContain(`Units (${inventory.units.length})`);
+    expect(units?.label).toContain(`Functions (${inventory.units.length})`);
   });
 });
 
@@ -155,5 +155,52 @@ describe('scanWebProject boundaries', () => {
     const elapsed = Date.now() - started;
     expect(inventory.units).toHaveLength(300);
     expect(elapsed).toBeLessThan(30_000);
+  });
+});
+
+describe('forms from component libraries', () => {
+  function formOf(source: string) {
+    const dir = mkdtempSync(path.join(tmpdir(), 'nc-form-'));
+    created.push(dir);
+    writeFileSync(path.join(dir, 'page.tsx'), source);
+    return scanWebProject(dir).forms;
+  }
+
+  it('reads react-hook-form rules', () => {
+    const forms = formOf(`export function Page() {
+      const { register } = useForm();
+      return <form>
+        <input type="email" {...register('email', { required: 'Needed', maxLength: 40 })} />
+        <input type="number" {...form.register('age', { min: { value: 18, message: 'x' }, max: 99 })} />
+        <textarea {...register('note', { required: false })} />
+        <input {...field} />
+      </form>;
+    }`);
+    expect(forms).toHaveLength(1);
+    expect(forms[0].fields.slice(0, 3)).toMatchObject([
+      { name: 'email', type: 'email', required: true, maxLength: '40' },
+      { name: 'age', type: 'number', required: false, min: '18', max: '99' },
+      { name: 'note', type: 'textarea', required: false },
+    ]);
+  });
+
+  it('reads Formik and other named field components, once', () => {
+    const forms = formOf(`export function Page() {
+      return <Formik><Form>
+        <Field name="plan" as="select" />
+        <TextField name="city" label="City" required />
+        <ErrorMessage name="plan" />
+        <Button>Save</Button>
+      </Form></Formik>;
+    }
+    export function Other() {
+      return <Form {...form}><form><FormField name="user" render={() => <Input />} /></form></Form>;
+    }`);
+    expect(forms.map((form) => form.fields.map((field) => field.name))).toEqual([
+      ['plan', 'city'],
+      ['user'],
+    ]);
+    expect(forms[0].fields[0].type).toBe('select');
+    expect(forms[0].fields[1]).toMatchObject({ label: 'City', required: true });
   });
 });

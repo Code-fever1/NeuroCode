@@ -9,7 +9,9 @@ VS Code extension for group F26SE041. Phase 1 generates and runs **Vitest unit t
 - `src/scanner/` — project detection, web scanner, inventory, tree model
 - `src/schema/` — test-case and architecture-file validators
 - `src/llm/` — provider interface, OpenAI-compatible client, mock provider, structured-output spike
-- `src/security/` — secret redaction
+- `src/security/` — secret redaction, `.neurocodeignore`
+- `src/adapters/`, `src/architecture/`, `src/requirements/`, `src/generation/`, `src/storage/` — project types, architecture file, requirements, test cases and their review
+- `prompts/` — versioned prompt files
 - `src/spikes/` — AST and Vitest API spikes
 - `webview/` — React dashboard bundled to `dist/webview/`
 - `schemas/` — JSON Schema files

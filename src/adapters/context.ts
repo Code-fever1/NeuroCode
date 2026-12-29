@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { endpointSymbol } from '../scanner/apiTypes';
 import { Inventory } from '../scanner/webScanner';
-import { ElementContext } from './types';
+import { ContextOptions, ElementContext } from './types';
 
 const MAX_SNIPPET_LINES = 60;
 
@@ -11,6 +11,7 @@ export function elementContext(
   workspaceRoot: string,
   inventory: Inventory,
   symbol: string,
+  options: ContextOptions = {},
 ): ElementContext | undefined {
   const unit = inventory.units.find((item) => item.symbol === symbol);
   if (unit) {
@@ -18,8 +19,9 @@ export function elementContext(
     const lines = [
       `signature: ${unit.signature}`,
       forms.length > 0 ? `form fields: ${JSON.stringify(forms.flatMap((f) => f.fields))}` : '',
-      'source:',
-      snippet(workspaceRoot, unit.file, unit.line),
+      ...(options.withoutSource
+        ? ['The source code is withheld by the user. Rely on the signature and requirements.']
+        : ['source:', snippet(workspaceRoot, unit.file, unit.line)]),
     ];
     return { symbol, kind: unit.kind, description: lines.filter(Boolean).join('\n') };
   }

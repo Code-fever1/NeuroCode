@@ -23,3 +23,5 @@ webview/tsconfig.json
 .prettierignore
 .editorconfig
 .vscodeignore
+SDS_v*/**
+Phase2_*/**

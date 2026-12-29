@@ -1,24 +1,6 @@
-import { DASHBOARD_VIEWS, DashboardView } from '../shared/dashboard';
+import { CaseEdit, CaseStatus, DASHBOARD_VIEWS, DashboardView } from '../shared/dashboard';
 
-const isView = (value: unknown): value is DashboardView =>
-  DASHBOARD_VIEWS.includes(value as DashboardView);
-
-export type IncomingMessage =
-  | { type: 'ready' }
-  | { type: 'scanProject' }
-  | { type: 'openProviderSettings' }
-  | { type: 'testConnection' }
-  | { type: 'removeApiKey' }
-  | { type: 'reviewArchitecture' }
-  | { type: 'confirmArchitecture' }
-  | { type: 'addRequirement' }
-  | { type: 'attachRequirements' }
-  | { type: 'answerClarifications' }
-  | { type: 'generate' }
-  | { type: 'confirmExpected'; id: string }
-  | { type: 'setView'; view: DashboardView };
-
-const SIMPLE_TYPES = new Set([
+const SIMPLE_TYPES = [
   'ready',
   'scanProject',
   'openProviderSettings',
@@ -26,45 +8,105 @@ const SIMPLE_TYPES = new Set([
   'removeApiKey',
   'reviewArchitecture',
   'confirmArchitecture',
+  'showArchitecture',
   'addRequirement',
   'attachRequirements',
   'answerClarifications',
   'generate',
-]);
+  'previewPayload',
+  'cancel',
+  'dismissNotice',
+  'approveReady',
+] as const;
 
-export function parseIncomingMessage(
-  value: unknown,
-): { ok: true; message: IncomingMessage } | { ok: false; reason: string } {
-  if (!value || typeof value !== 'object') {
-    return { ok: false, reason: 'Message must be an object.' };
-  }
-  const type = (value as { type?: unknown }).type;
-  if (typeof type !== 'string') {
-    return { ok: false, reason: 'Message type is missing.' };
-  }
-  if (type === 'setView') {
-    const view = (value as { view?: unknown }).view;
-    if (!isView(view)) {
-      return { ok: false, reason: 'Unknown dashboard view.' };
-    }
-    return { ok: true, message: { type: 'setView', view } };
-  }
-  if (type === 'confirmExpected') {
-    const id = (value as { id?: unknown }).id;
-    if (typeof id !== 'string' || !/^TC-(UNIT|INT)-[0-9]+$/.test(id)) {
-      return { ok: false, reason: 'Unknown test case id.' };
-    }
-    return { ok: true, message: { type: 'confirmExpected', id } };
-  }
-  if (!SIMPLE_TYPES.has(type)) {
-    return { ok: false, reason: `Unknown message type "${type}".` };
-  }
-  return { ok: true, message: { type } as IncomingMessage };
+type SimpleType = (typeof SIMPLE_TYPES)[number];
+
+export type IncomingMessage =
+  | { type: SimpleType }
+  | { type: 'confirmExpected'; id: string }
+  | { type: 'removeCase'; id: string }
+  | { type: 'duplicateCase'; id: string }
+  | { type: 'setCaseStatus'; id: string; status: CaseStatus }
+  | { type: 'editCase'; id: string; edit: CaseEdit }
+  | { type: 'addCase'; target: string; edit: CaseEdit }
+  | { type: 'removeRequirement'; id: string }
+  | { type: 'openSource'; file: string; line: number }
+  | { type: 'setPrivacyMode'; on: boolean }
+  | { type: 'setView'; view: DashboardView };
+
+type Parsed = { ok: true; message: IncomingMessage } | { ok: false; reason: string };
+type Fields = Record<string, unknown>;
+
+const oneOf = <T extends string>(values: readonly T[], value: unknown): value is T =>
+  values.includes(value as T);
+const isText = (value: unknown, max: number): value is string =>
+  typeof value === 'string' && value.trim().length > 0 && value.length <= max;
+const isCaseId = (value: unknown): value is string =>
+  typeof value === 'string' && /^TC-(UNIT|INT)-[0-9]+$/.test(value);
+
+function readEdit(value: unknown): CaseEdit | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { title, category, priority, inputs, expected } = value as Fields;
+  if (!isText(title, 300)) return undefined;
+  if (!oneOf(['positive', 'negative', 'boundary', 'integration'], category)) return undefined;
+  if (!oneOf(['high', 'medium', 'low'], priority)) return undefined;
+  if (!Array.isArray(inputs)) return undefined;
+  if (!expected || typeof expected !== 'object' || Array.isArray(expected)) return undefined;
+  return { title: title.trim(), category, priority, inputs, expected: expected as Fields };
 }
+
+/** The webview is untrusted: every message is checked field by field before it is used. */
+export function parseIncomingMessage(value: unknown): Parsed {
+  const no = (reason: string): Parsed => ({ ok: false, reason });
+  if (!value || typeof value !== 'object') return no('Message must be an object.');
+  const fields = value as Fields;
+  const { type, id } = fields;
+  if (typeof type !== 'string') return no('Message type is missing.');
+  if (oneOf(SIMPLE_TYPES, type)) return { ok: true, message: { type } };
+  switch (type) {
+    case 'setView':
+      if (!oneOf(DASHBOARD_VIEWS, fields.view)) return no('Unknown dashboard view.');
+      return { ok: true, message: { type, view: fields.view } };
+    case 'confirmExpected':
+    case 'removeCase':
+    case 'duplicateCase':
+      if (!isCaseId(id)) return no('Unknown test case id.');
+      return { ok: true, message: { type, id } };
+    case 'setCaseStatus':
+      if (!isCaseId(id)) return no('Unknown test case id.');
+      if (!oneOf(['proposed', 'approved', 'rejected'], fields.status)) return no('Unknown status.');
+      return { ok: true, message: { type, id, status: fields.status } };
+    case 'editCase': {
+      const edit = readEdit(fields.edit);
+      if (!isCaseId(id) || !edit) return no('Incomplete test case.');
+      return { ok: true, message: { type, id, edit } };
+    }
+    case 'addCase': {
+      const edit = readEdit(fields.edit);
+      if (!isText(fields.target, 500) || !edit) return no('Incomplete test case.');
+      return { ok: true, message: { type, target: fields.target, edit } };
+    }
+    case 'removeRequirement':
+      if (typeof id !== 'string' || !/^REQ-[0-9]+$/.test(id)) return no('Unknown requirement id.');
+      return { ok: true, message: { type, id } };
+    case 'openSource':
+      if (!isText(fields.file, 1000) || !Number.isInteger(fields.line)) return no('Unknown file.');
+      return { ok: true, message: { type, file: fields.file, line: fields.line as number } };
+    case 'setPrivacyMode':
+      if (typeof fields.on !== 'boolean') return no('Privacy mode must be on or off.');
+      return { ok: true, message: { type, on: fields.on } };
+    default:
+      return no(`Unknown message type "${type}".`);
+  }
+}
+
+export type MessageHandlers = {
+  [K in IncomingMessage['type']]: (message: Extract<IncomingMessage, { type: K }>) => void;
+};
 
 export function dispatchWebviewMessage(
   value: unknown,
-  handlers: { [K in IncomingMessage['type']]: (message: IncomingMessage) => void },
+  handlers: MessageHandlers,
   log: (line: string) => void,
 ): boolean {
   const parsed = parseIncomingMessage(value);
@@ -72,6 +114,7 @@ export function dispatchWebviewMessage(
     log(`Rejected webview message: ${parsed.reason}`);
     return false;
   }
-  handlers[parsed.message.type](parsed.message);
+  const handler = handlers[parsed.message.type] as (message: IncomingMessage) => void;
+  handler(parsed.message);
   return true;
 }

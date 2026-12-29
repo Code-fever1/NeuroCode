@@ -41,9 +41,8 @@ export class InventoryTreeProvider implements vscode.TreeDataProvider<InventoryT
   }
 
   getChildren(element?: InventoryTreeNode): InventoryTreeNode[] {
-    if (!this.inventory) {
-      return element ? [] : [{ id: 'empty', label: 'No scan yet. Run NeuroCode: Scan Project.' }];
-    }
+    // With no scan the view stays empty and VS Code shows the welcome text from package.json.
+    if (!this.inventory) return [];
     if (!element) return buildInventoryTree(this.inventory);
     return element.children ?? [];
   }

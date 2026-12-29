@@ -43,4 +43,6 @@ US-07:
 
 Update, 27 December 2026: the API endpoint group and manual inventory changes now exist (see [sprint-5-6-status.md](sprint-5-6-status.md)), and the extension test covers the file watcher and opening a source file. The component-library forms item and the 300-file measurement remain.
 
-US-04 and US-07 are therefore **in progress**, not Done. They are not waiting on a carry-over from Sprint 3. The remaining work is the list above.
+Update, 30 December 2026: fields of react-hook-form (`register`), Formik (`Field`) and other named field components are read, with their rules. Rules that exist only in a separate validation schema (for example Zod) are still not read. A 300-file project with 32,000 lines, built from the fixture sources, was scanned in 6 seconds on the development laptop (Intel i5-1240P, 8 GB RAM). That is not the SRS reference machine, but the limit is 30 seconds.
+
+US-04 and US-07 are therefore **done**, apart from acceptance by the Product Owner.

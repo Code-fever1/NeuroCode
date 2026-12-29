@@ -7,7 +7,13 @@ import {
   recordProjectDetails,
   reviewArchitecture,
 } from './architectureFlow';
-import { addRequirement, answerClarifications, attachRequirements } from './generationFlow';
+import {
+  addRequirement,
+  answerClarifications,
+  attachRequirements,
+  PreviewPage,
+  previewPayload,
+} from './generationFlow';
 import { addInventoryElement, editInventoryElement, removeInventoryElement } from './inventoryFlow';
 import { InventoryTreeProvider } from './inventoryView';
 import { NeuroCodeSession } from './session';
@@ -35,9 +41,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<NeuroC
   session = new NeuroCodeSession(context, workspaceRoot, statusItem, {
     refreshTree: (inventory) => tree.setInventory(inventory),
     postState: (state) => dashboard.post(state),
+    dashboardVisible: () => dashboard.isVisible(),
   });
 
-  context.subscriptions.push(statusItem);
+  context.subscriptions.push(statusItem, new PreviewPage());
   context.subscriptions.push(vscode.window.registerTreeDataProvider('neurocodeInventory', tree));
 
   const register = (id: string, run: () => Promise<void> | void) => {
@@ -60,6 +67,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<NeuroC
   register('neurocode.addRequirement', () => addRequirement(session!));
   register('neurocode.attachRequirements', () => attachRequirements(session!));
   register('neurocode.answerClarifications', () => answerClarifications(session!));
+  register('neurocode.previewPayload', () => previewPayload(session!));
   register('neurocode.addInventoryElement', () => addInventoryElement(session!));
   context.subscriptions.push(
     vscode.commands.registerCommand('neurocode.editInventoryElement', (node?: InventoryTreeNode) =>

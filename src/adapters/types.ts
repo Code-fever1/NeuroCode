@@ -6,6 +6,11 @@ export interface ScanContext {
   types: readonly string[];
 }
 
+export interface ContextOptions {
+  /** Privacy mode: names, types and structure only, no source code (FR-49). */
+  withoutSource?: boolean;
+}
+
 export interface ElementContext {
   symbol: string;
   kind: string;
@@ -24,6 +29,7 @@ export interface ExecutionAdapter {
     workspaceRoot: string,
     inventory: Inventory,
     symbol: string,
+    options?: ContextOptions,
   ): ElementContext | undefined;
   execute(approvedCaseIds: readonly string[]): Promise<never>;
 }

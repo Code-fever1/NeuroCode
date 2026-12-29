@@ -1,4 +1,6 @@
-<!-- neurocode-prompt contradiction-check v1 -->
+<!-- neurocode-prompt contradiction-check v2 -->
 
-Compare each test case's expected result with the requirements. Report only cases whose expected result contradicts a requirement. A case that no requirement covers is not a contradiction.
-Return {"contradictions":[{"id":"...","reason":"..."}]}.
+Compare each test case's expected result with the requirements. Report a case only when a requirement clearly states a different result for the inputs shown.
+Do not report a case when no requirement covers it, when it agrees with the requirement in other words, or when the inputs do not show enough to decide.
+Give the reason in one short sentence of plain English.
+Return {"contradictions":[{"id":"...","reason":"..."}]}. Return an empty array when there are none.

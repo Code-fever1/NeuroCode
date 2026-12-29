@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
@@ -34,6 +35,10 @@ export class DashboardPanel {
       this.panel = undefined;
     });
     this.post(state);
+  }
+
+  isVisible(): boolean {
+    return this.panel?.visible ?? false;
   }
 
   post(state: DashboardState): void {
@@ -73,10 +78,5 @@ export class DashboardPanel {
 }
 
 function cryptoNonce(): string {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  let nonce = '';
-  for (let index = 0; index < 24; index += 1) {
-    nonce += alphabet[Math.floor(Math.random() * alphabet.length)];
-  }
-  return nonce;
+  return randomBytes(18).toString('base64url');
 }
