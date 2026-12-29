@@ -1,3 +1,5 @@
+import * as path from 'node:path';
+
 export interface VitestSpikeResult {
   passed: number;
   failed: number;
@@ -14,9 +16,11 @@ export async function runVitestProgrammatic(
   testFiles: readonly string[],
 ): Promise<VitestSpikeResult> {
   const { startVitest } = await import('vitest/node');
+  // Vitest treats these as glob patterns, where a Windows backslash would be an escape character.
+  const files = testFiles.map((file) => path.relative(root, file).split(path.sep).join('/'));
   const ctx = await startVitest(
     'test',
-    [...testFiles],
+    files,
     {
       root,
       watch: false,
@@ -25,7 +29,7 @@ export async function runVitestProgrammatic(
     },
     {
       test: {
-        include: [...testFiles],
+        include: files,
         exclude: [],
         watch: false,
       },

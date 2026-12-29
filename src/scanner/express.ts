@@ -1,7 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import ts from 'typescript';
-import { CallExpression, Node, Project, SourceFile, SyntaxKind } from 'ts-morph';
+import { CallExpression, Node, Project, SourceFile, SyntaxKind, ts } from 'ts-morph';
 import { ApiEndpoint, HTTP_METHODS } from './apiTypes';
 import { relativePosix } from './paths';
 import { firstSyntaxError } from './syntax';

@@ -1,7 +1,15 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { OpenAiCompatibleProvider } from '../llm/openaiProvider';
-import { normalisedApiKey, SECRET_STORAGE_KEY, validateApiKey } from '../llm/providerSettings';
+import {
+  hostOf,
+  normalisedApiKey,
+  SECRET_STORAGE_HOST,
+  SECRET_STORAGE_KEY,
+  SERVICES,
+  validateApiKey,
+  validateBaseUrl,
+} from '../llm/providerSettings';
 import { dispatchWebviewMessage } from '../panel/messages';
 import { buildDashboardState } from '../panel/state';
 import {
@@ -9,33 +17,52 @@ import {
   detectProjectType,
   readProjectTypeOverride,
 } from '../scanner/detectProjectType';
-import { readInventory, rescanFile, writeInventory } from '../scanner/inventory';
+import { inventoryCounts, readInventory, rescanFile, writeInventory } from '../scanner/inventory';
 import { applyEdits, readEdits } from '../scanner/inventoryEdits';
 import { scanWorkspace } from '../scanner/projectScan';
 import { workspaceSummary } from '../panel/workspaceState';
 import { LlmProvider } from '../llm/types';
-import { confirmCurrentArchitecture, reviewArchitecture } from './architectureFlow';
+import {
+  confirmCurrentArchitecture,
+  reviewArchitecture,
+  showArchitecture,
+} from './architectureFlow';
 import {
   addRequirement,
   answerClarifications,
   attachRequirements,
-  confirmExpectedOutput,
   generateTestCases,
+  previewPayload,
+  removeRequirement,
 } from './generationFlow';
-import { FlowHost } from './host';
+import {
+  approveAllReady,
+  changeStatus,
+  confirmExpectedResult,
+  copyCase,
+  createCase,
+  deleteCase,
+  openSource,
+  saveEdit,
+} from './reviewFlow';
+import { BusyControl, FlowHost } from './host';
 import { isSkippedPath, relativePosix } from '../scanner/paths';
 import { Inventory } from '../scanner/webScanner';
 import {
   DASHBOARD_VIEWS,
   DashboardState,
   DashboardView,
+  NoticeKind,
   PipelineStatus,
 } from '../shared/dashboard';
+import { count, foundText } from '../shared/describe';
+import { readPlan } from '../generation/plans';
 import { formatStatusBar } from './statusText';
 
 interface SessionHost {
   refreshTree(inventory: Inventory | undefined): void;
   postState(state: DashboardState): void;
+  dashboardVisible(): boolean;
 }
 
 const VIEW_KEY = 'neurocode.dashboardView';
@@ -44,11 +71,14 @@ export class NeuroCodeSession implements FlowHost {
   private status: PipelineStatus = 'Idle';
   private failures = 0;
   private view: DashboardView = 'overview';
-  private notice: string | undefined;
+  private notice: DashboardState['notice'];
+  private busy: { label: string; stop?: AbortController } | undefined;
   private detection: ReturnType<typeof detectProjectType> | undefined;
   private inventory: Inventory | undefined;
   private rescanTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly changedFiles = new Set<string>();
+  /** VS Code can return a deleted secret for a moment, so a removal counts at once. */
+  private keyRemovedAt: number | undefined;
   readonly statusHistory: string[] = [];
 
   constructor(
@@ -65,6 +95,13 @@ export class NeuroCodeSession implements FlowHost {
     } catch {
       this.inventory = undefined;
     }
+    // Another window may save a key later. Events right after a removal are its own echo.
+    context.subscriptions.push(
+      context.secrets.onDidChange(({ key }) => {
+        if (key !== SECRET_STORAGE_KEY || !this.keyRemovedAt) return;
+        if (Date.now() - this.keyRemovedAt > 2000) this.keyRemovedAt = undefined;
+      }),
+    );
     this.renderStatus();
   }
 
@@ -74,7 +111,7 @@ export class NeuroCodeSession implements FlowHost {
 
   async getDashboardStateWithKey(): Promise<DashboardState> {
     const provider = this.providerSelection();
-    const key = await this.readKey();
+    const key = await this.keyFor(provider.baseUrl);
     return buildDashboardState({
       status: this.status,
       failures: this.failures,
@@ -84,6 +121,8 @@ export class NeuroCodeSession implements FlowHost {
       baseUrl: provider.baseUrl,
       model: provider.model,
       keyConfigured: Boolean(key),
+      privacyMode: this.privacyMode(),
+      busy: this.busy && { label: this.busy.label, canCancel: Boolean(this.busy.stop) },
       detection: this.detectionWithOverride(),
       inventory: this.inventory,
       ...(this.workspaceRoot ? workspaceSummary(this.workspaceRoot, this.inventory) : {}),
@@ -98,21 +137,63 @@ export class NeuroCodeSession implements FlowHost {
     return this.providerSelection();
   }
 
-  /** Undefined when a cloud model is selected and no key is stored. */
+  privacyMode(): boolean {
+    return vscode.workspace.getConfiguration('neurocode').get<boolean>('privacyMode') ?? false;
+  }
+
+  /** Undefined when a cloud model is selected and no key is stored for that service. */
   async createProvider(): Promise<LlmProvider | undefined> {
     const { mode, baseUrl, model } = this.providerSelection();
-    const apiKey = mode === 'cloud' ? await this.readKey() : undefined;
+    const apiKey = mode === 'cloud' ? await this.keyFor(baseUrl) : undefined;
     if (mode === 'cloud' && !apiKey) return undefined;
     return new OpenAiCompatibleProvider({ id: mode, baseUrl, model, apiKey });
   }
 
-  setBusy(busy: boolean): void {
-    this.setStatus(busy ? 'Generating' : 'Idle');
+  async whileBusy(label: string, work: (busy: BusyControl) => Promise<void>): Promise<boolean> {
+    if (this.busy) {
+      void vscode.window.showInformationMessage(`NeuroCode is still working: ${this.busy.label}`);
+      return false;
+    }
+    const stop = new AbortController();
+    this.busy = { label, stop };
+    this.notice = undefined;
+    this.setStatus('Generating');
+    await this.pushState();
+    try {
+      await work({
+        signal: stop.signal,
+        update: (text) => {
+          if (!this.busy) return;
+          this.busy.label = text;
+          void this.pushState();
+        },
+      });
+    } finally {
+      this.busy = undefined;
+      this.setStatus('Idle');
+      await this.pushState();
+    }
+    return true;
   }
 
-  async report(notice: string): Promise<void> {
-    this.notice = notice;
+  show(view: DashboardView): void {
+    this.view = view;
+    void this.context.workspaceState.update(VIEW_KEY, view);
+  }
+
+  async report(text: string, kind: NoticeKind = 'info', quiet = false): Promise<void> {
+    this.notice = { kind, text };
+    if (!quiet) this.announce();
     await this.pushState();
+  }
+
+  /** The dashboard shows the notice itself. Without it, VS Code shows a message. */
+  private announce(): void {
+    if (!this.notice || this.host.dashboardVisible()) return;
+    const text = `NeuroCode: ${this.notice.text}`;
+    if (this.notice.kind === 'error') void vscode.window.showErrorMessage(text);
+    else if (this.notice.kind === 'warning') void vscode.window.showWarningMessage(text);
+    else void vscode.window.showInformationMessage(text);
   }
 
   async rescan(): Promise<void> {
@@ -129,22 +210,35 @@ export class NeuroCodeSession implements FlowHost {
       void vscode.window.showWarningMessage('NeuroCode: open a project folder before scanning.');
       return;
     }
+    if (this.busy) return;
+    this.busy = { label: 'Scanning your project…' };
     this.setStatus('Scanning');
+    await this.pushState();
+    // The scan blocks this process, so let the dashboard show the status first.
+    await new Promise((resolve) => setTimeout(resolve, 30));
     try {
       this.detection = detectProjectType(this.workspaceRoot);
       const detection = this.detectionWithOverride();
       this.inventory = scanWorkspace(this.workspaceRoot, detection);
       writeInventory(this.workspaceRoot, this.inventory);
-      this.notice = detectionSummary(detection);
       const unsupported = detection.projects.every(
         (project) => project.types.length === 1 && project.types[0] === 'unknown',
       );
-      if (unsupported) void vscode.window.showWarningMessage(`NeuroCode: ${this.notice}`);
-      else void vscode.window.showInformationMessage(`NeuroCode: ${this.notice}`);
+      const { skipped } = this.inventory;
+      this.notice = unsupported
+        ? {
+            kind: 'warning',
+            text: 'NeuroCode supports React, Next.js, Express and OpenAPI projects, and none was recognised here. You can set the type in Settings under neurocode.projectTypeOverride.',
+          }
+        : {
+            kind: 'success',
+            text: `Scan finished. Found ${foundText(inventoryCounts(this.inventory))}.${skipped.length > 0 ? ` ${count(skipped.length, 'file')} could not be read.` : ''}`,
+          };
     } catch (err) {
-      this.notice = err instanceof Error ? err.message : String(err);
-      void vscode.window.showErrorMessage(`NeuroCode: scan failed. ${this.notice}`);
+      this.notice = { kind: 'error', text: `The scan failed. ${(err as Error).message}` };
     } finally {
+      this.busy = undefined;
+      this.announce();
       this.setStatus('Idle');
       await this.pushState();
     }
@@ -156,157 +250,152 @@ export class NeuroCodeSession implements FlowHost {
 
   async runApproved(): Promise<void> {
     this.setStatus('Running');
-    this.notice =
-      'No approved test cases. Review is Sprint 7 (US-11). Vitest execution is Sprint 9 (US-13).';
-    void vscode.window.showInformationMessage(`NeuroCode: ${this.notice}`);
+    const approved = this.workspaceRoot
+      ? readPlan(this.workspaceRoot).filter((c) => c.status === 'approved').length
+      : 0;
     this.setStatus('Idle');
-    await this.pushState();
+    await this.report(
+      approved > 0
+        ? `${count(approved, 'approved test case')} saved in .neurocode/plans/draft.json. Running them inside VS Code comes in a later version.`
+        : 'Approve at least one test case first. Running them inside VS Code comes in a later version.',
+    );
   }
 
-  async rerunFailed(): Promise<void> {
-    this.setStatus('Running');
-    this.notice = 'Rerun of failed cases is Sprint 12 (US-19). There is no completed run yet.';
-    void vscode.window.showInformationMessage(`NeuroCode: ${this.notice}`);
-    this.setStatus('Idle');
-    await this.pushState();
+  rerunFailed(): Promise<void> {
+    return this.report('Nothing to run again yet. Running tests comes in a later version.');
   }
 
-  async exportReport(): Promise<void> {
-    this.notice = 'Report export is Sprint 12 (US-21). There is no completed run to export.';
-    void vscode.window.showInformationMessage(`NeuroCode: ${this.notice}`);
-    await this.pushState();
+  exportReport(): Promise<void> {
+    return this.report(
+      'There is no test run to report yet. Running tests comes in a later version.',
+    );
   }
 
   async configureProvider(): Promise<void> {
+    const current = this.providerSelection();
     const pick = await vscode.window.showQuickPick(
       [
-        {
-          label: 'Cloud model',
-          description: 'OpenAI-compatible API. The key is stored in Secret Storage.',
-          value: 'cloud' as const,
-        },
-        {
-          label: 'Local model',
-          description: 'OpenAI-compatible local endpoint, for example Ollama.',
-          value: 'local' as const,
-        },
-        {
-          label: 'Remove saved API key',
-          description: 'Delete the key from Secret Storage.',
-          value: 'remove' as const,
-        },
+        ...SERVICES.map((service) => ({
+          label: service.label,
+          description: service.description,
+          service,
+        })),
+        { label: 'Remove the saved API key', description: '', service: undefined },
       ],
-      { title: 'NeuroCode: Configure LLM Provider', ignoreFocusOut: true },
+      { title: 'Which AI service should write the test cases?', ignoreFocusOut: true },
     );
     if (!pick) return;
-    const config = vscode.workspace.getConfiguration('neurocode');
-    if (pick.value === 'remove') {
-      await this.deleteKey();
-      void vscode.window.showInformationMessage('NeuroCode: API key removed from Secret Storage.');
-      await this.pushState();
+    const service = pick.service;
+    if (!service) {
+      await this.removeKey();
       return;
     }
-    const target = vscode.ConfigurationTarget.Workspace;
-    if (pick.value === 'cloud') {
+    const local = service.id === 'local';
+
+    let baseUrl = service.baseUrl;
+    if (service.id === 'other' || local) {
+      const typed = await vscode.window.showInputBox({
+        title: 'Address of the service',
+        prompt: local ? 'Ollama uses the address shown here' : 'It usually ends in /v1',
+        value: local === (current.mode === 'local') ? current.baseUrl : service.baseUrl,
+        validateInput: validateBaseUrl,
+        ignoreFocusOut: true,
+      });
+      if (typed === undefined) return;
+      baseUrl = typed.trim();
+    }
+    const sameService = hostOf(baseUrl) === hostOf(current.baseUrl);
+    const model = await vscode.window.showInputBox({
+      title: 'Name of the model',
+      prompt: 'Exactly as the service writes it',
+      value: sameService ? current.model : service.model,
+      validateInput: (value) => (value.trim() ? undefined : 'Enter the name of a model'),
+      ignoreFocusOut: true,
+    });
+    if (model === undefined) return;
+
+    if (!local) {
+      const saved = await this.keyFor(baseUrl);
       const key = await vscode.window.showInputBox({
-        title: 'NeuroCode API key',
-        prompt: 'Stored in VS Code Secret Storage. It is not written to settings.json.',
+        title: `API key for ${hostOf(baseUrl)}`,
+        prompt: saved
+          ? 'Leave this empty to keep the saved key.'
+          : 'Kept in VS Code Secret Storage and sent only to this service.',
         password: true,
         ignoreFocusOut: true,
       });
       if (key === undefined) return;
-      const saved = await this.saveKey(key);
-      if (!saved.ok) {
-        void vscode.window.showErrorMessage(`NeuroCode: ${saved.message}`);
-        return;
+      if (key.trim() || !saved) {
+        const result = await this.saveKey(key, baseUrl);
+        if (!result.ok) {
+          await this.report(result.message, 'error');
+          return;
+        }
       }
-      await config.update('provider', 'cloud', target);
-    } else {
-      const base = await vscode.window.showInputBox({
-        title: 'Local base URL',
-        prompt: 'Ollama uses http://127.0.0.1:11434/v1.',
-        value: config.get<string>('localBaseUrl') ?? 'http://127.0.0.1:11434/v1',
-        ignoreFocusOut: true,
-      });
-      if (base === undefined) return;
-      const model = await vscode.window.showInputBox({
-        title: 'Local model',
-        value: config.get<string>('localModel') ?? 'llama3.2',
-        ignoreFocusOut: true,
-      });
-      if (model === undefined) return;
-      await config.update('provider', 'local', target);
-      if (base) await config.update('localBaseUrl', base, target);
-      if (model) await config.update('localModel', model, target);
     }
-    const test = await vscode.window.showQuickPick(['Test connection', 'Skip'], {
-      title: 'Test the LLM connection now?',
-    });
-    if (test === 'Test connection') {
-      const result = await this.testConnection();
-      const show = result.ok
-        ? vscode.window.showInformationMessage
-        : vscode.window.showErrorMessage;
-      void show(`NeuroCode: ${result.message}`);
-    }
-    await this.pushState();
+
+    const config = vscode.workspace.getConfiguration('neurocode');
+    const target = this.workspaceRoot
+      ? vscode.ConfigurationTarget.Workspace
+      : vscode.ConfigurationTarget.Global;
+    await config.update('provider', local ? 'local' : 'cloud', target);
+    await config.update(local ? 'localBaseUrl' : 'apiBaseUrl', baseUrl, target);
+    await config.update(local ? 'localModel' : 'model', model.trim(), target);
+    await this.testConnectionCommand();
   }
 
   async testConnection(): Promise<{ ok: boolean; message: string }> {
-    const selection = this.providerSelection();
-    if (selection.mode === 'cloud') {
-      const key = await this.readKey();
-      if (!key) {
-        return {
-          ok: false,
-          message:
-            'No API key is stored. Run NeuroCode: Configure LLM Provider, or switch neurocode.provider to local.',
-        };
-      }
-      const provider = new OpenAiCompatibleProvider({
-        id: 'cloud',
-        baseUrl: selection.baseUrl,
-        model: selection.model,
-        apiKey: key,
-      });
-      return provider.testConnection();
-    }
-    const provider = new OpenAiCompatibleProvider({
-      id: 'local',
-      baseUrl: selection.baseUrl,
-      model: selection.model,
-    });
-    return provider.testConnection();
+    const provider = await this.createProvider();
+    if (provider) return provider.testConnection();
+    const { baseUrl } = this.providerSelection();
+    const other = await this.readKey();
+    return {
+      ok: false,
+      message: other
+        ? `The saved API key belongs to another service, so it was not sent to ${hostOf(baseUrl) ?? baseUrl}. Choose the AI model again and enter its key.`
+        : 'No API key is stored. Choose an AI model and enter its key, or use a model on this computer.',
+    };
   }
 
   async testConnectionCommand(): Promise<void> {
-    const result = await this.testConnection();
-    const show = result.ok ? vscode.window.showInformationMessage : vscode.window.showErrorMessage;
-    void show(`NeuroCode: ${result.message}`);
-    this.notice = result.message;
+    this.notice = { kind: 'info', text: 'Testing the connection…' };
     await this.pushState();
+    const result = await this.testConnection();
+    await this.report(result.message, result.ok ? 'success' : 'error');
   }
 
-  async saveKey(key: string): Promise<{ ok: boolean; message: string }> {
+  /** Remembers which service the key is for, so a changed setting cannot send it elsewhere. */
+  async saveKey(
+    key: string,
+    baseUrl = this.cloudBaseUrl(),
+  ): Promise<{ ok: boolean; message: string }> {
     const check = validateApiKey(key);
     if (!check.ok) return check;
+    this.keyRemovedAt = undefined;
     await this.context.secrets.store(SECRET_STORAGE_KEY, normalisedApiKey(key));
+    await this.context.secrets.store(SECRET_STORAGE_HOST, hostOf(baseUrl) ?? '');
     return { ok: true, message: 'API key saved to Secret Storage.' };
   }
 
   readKey(): Promise<string | undefined> {
+    if (this.keyRemovedAt) return Promise.resolve(undefined);
     return Promise.resolve(this.context.secrets.get(SECRET_STORAGE_KEY));
   }
 
+  private async keyFor(baseUrl: string): Promise<string | undefined> {
+    const host = await this.context.secrets.get(SECRET_STORAGE_HOST);
+    return host && host === hostOf(baseUrl) ? this.readKey() : undefined;
+  }
+
   async deleteKey(): Promise<void> {
+    this.keyRemovedAt = Date.now();
     await this.context.secrets.delete(SECRET_STORAGE_KEY);
+    await this.context.secrets.delete(SECRET_STORAGE_HOST);
   }
 
   async removeKey(): Promise<void> {
     await this.deleteKey();
-    this.notice = 'API key removed from Secret Storage.';
-    void vscode.window.showInformationMessage(`NeuroCode: ${this.notice}`);
-    await this.pushState();
+    await this.report('The API key was removed from this computer.', 'success');
   }
 
   queueRescan(filePath: string): void {
@@ -348,7 +437,7 @@ export class NeuroCodeSession implements FlowHost {
       }
       writeInventory(root, this.inventory);
     } catch (err) {
-      this.notice = `Rescan failed. ${(err as Error).message}`;
+      this.notice = { kind: 'error', text: `The scan failed. ${(err as Error).message}` };
     } finally {
       this.setStatus('Idle');
       void this.pushState();
@@ -377,6 +466,10 @@ export class NeuroCodeSession implements FlowHost {
         reviewArchitecture: () => {
           void reviewArchitecture(this);
         },
+        showArchitecture: () => {
+          this.show('architecture');
+          void showArchitecture(this);
+        },
         confirmArchitecture: () => {
           void confirmCurrentArchitecture(this);
         },
@@ -392,14 +485,48 @@ export class NeuroCodeSession implements FlowHost {
         generate: () => {
           void this.generate();
         },
-        confirmExpected: (message) => {
-          if (message.type !== 'confirmExpected') return;
-          void confirmExpectedOutput(this, message.id);
+        previewPayload: () => {
+          void previewPayload(this);
         },
-        setView: (message) => {
-          if (message.type !== 'setView') return;
-          this.view = message.view;
-          void this.context.workspaceState.update(VIEW_KEY, message.view);
+        cancel: () => {
+          this.busy?.stop?.abort();
+        },
+        dismissNotice: () => {
+          this.notice = undefined;
+          void this.pushState();
+        },
+        approveReady: () => {
+          void approveAllReady(this);
+        },
+        confirmExpected: ({ id }) => {
+          void confirmExpectedResult(this, id);
+        },
+        setCaseStatus: ({ id, status }) => {
+          void changeStatus(this, id, status);
+        },
+        editCase: ({ id, edit }) => {
+          void saveEdit(this, id, edit);
+        },
+        addCase: ({ target, edit }) => {
+          void createCase(this, target, edit);
+        },
+        duplicateCase: ({ id }) => {
+          void copyCase(this, id);
+        },
+        removeCase: ({ id }) => {
+          void deleteCase(this, id);
+        },
+        removeRequirement: ({ id }) => {
+          void removeRequirement(this, id);
+        },
+        openSource: ({ file, line }) => {
+          void openSource(this, file, line);
+        },
+        setPrivacyMode: ({ on }) => {
+          void this.setPrivacyMode(on);
+        },
+        setView: ({ view }) => {
+          this.show(view);
           void this.pushState();
         },
       },
@@ -417,6 +544,19 @@ export class NeuroCodeSession implements FlowHost {
     return applyOverride(this.detection, readProjectTypeOverride(configured));
   }
 
+  private async setPrivacyMode(on: boolean): Promise<void> {
+    const target = this.workspaceRoot
+      ? vscode.ConfigurationTarget.Workspace
+      : vscode.ConfigurationTarget.Global;
+    await vscode.workspace.getConfiguration('neurocode').update('privacyMode', on, target);
+    await this.pushState();
+  }
+
+  private cloudBaseUrl(): string {
+    const config = vscode.workspace.getConfiguration('neurocode');
+    return config.get<string>('apiBaseUrl') ?? 'https://api.openai.com/v1';
+  }
+
   private providerSelection(): { mode: 'cloud' | 'local'; baseUrl: string; model: string } {
     const config = vscode.workspace.getConfiguration('neurocode');
     const mode = config.get<string>('provider') === 'local' ? 'local' : 'cloud';
@@ -429,7 +569,7 @@ export class NeuroCodeSession implements FlowHost {
     }
     return {
       mode,
-      baseUrl: config.get<string>('apiBaseUrl') ?? 'https://api.openai.com/v1',
+      baseUrl: this.cloudBaseUrl(),
       model: config.get<string>('model') ?? 'gpt-4o-mini',
     };
   }
@@ -443,26 +583,8 @@ export class NeuroCodeSession implements FlowHost {
   private renderStatus(): void {
     const text = formatStatusBar(this.status, this.failures);
     this.statusItem.text = text;
-    this.statusItem.tooltip = 'NeuroCode Software Quality Analyzer';
+    this.statusItem.tooltip = 'Open the NeuroCode dashboard';
+    this.statusItem.command = 'neurocode.openDashboard';
     this.statusHistory.push(text);
   }
-}
-
-function detectionSummary(detection: {
-  projects: Array<{
-    root: string;
-    types: string[];
-    evidence: Array<{ detail: string }>;
-    warnings: string[];
-  }>;
-}): string {
-  if (detection.projects.length === 0) return 'No project detected.';
-  return detection.projects
-    .map((project) => {
-      const where = project.root === '.' ? 'workspace' : project.root;
-      const evidence = project.evidence.map((item) => item.detail).join('; ');
-      const warning = project.warnings.length > 0 ? ` ${project.warnings.join(' ')}` : '';
-      return `${where}: ${project.types.join(', ')} (${evidence || 'no evidence'}).${warning}`;
-    })
-    .join(' ');
 }

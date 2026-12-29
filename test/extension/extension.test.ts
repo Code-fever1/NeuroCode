@@ -18,6 +18,7 @@ const COMMANDS = [
   'neurocode.addRequirement',
   'neurocode.attachRequirements',
   'neurocode.addInventoryElement',
+  'neurocode.previewPayload',
 ];
 
 interface NeuroCodeApi {
@@ -124,6 +125,16 @@ describe('NeuroCode extension', () => {
     const state = await api.getDashboardState();
     assert.equal(state.provider.keyConfigured, true);
     assert.equal(JSON.stringify(state).includes(secret), false);
+
+    // A project that points at another address must not receive the key.
+    const address = vscode.ConfigurationTarget.Global;
+    await config.update('apiBaseUrl', 'https://other.example/v1', address);
+    try {
+      assert.equal((await api.getDashboardState()).provider.keyConfigured, false);
+      assert.match((await api.testConnection()).message, /belongs to another service/);
+    } finally {
+      await config.update('apiBaseUrl', undefined, address);
+    }
 
     await api.deleteProviderKey();
     assert.equal(await api.readProviderKey(), undefined);

@@ -1,6 +1,5 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import ts from 'typescript';
 import {
   JsxOpeningElement,
   JsxSelfClosingElement,
@@ -8,6 +7,7 @@ import {
   Project,
   SourceFile,
   SyntaxKind,
+  ts,
 } from 'ts-morph';
 import { ExtractedUnit, extractUnits } from './extractUnits';
 import { ApiEndpoint } from './apiTypes';
@@ -255,36 +255,94 @@ function extractReactRouterRoutes(sourceFile: SourceFile, file: string): WebRout
   return routes;
 }
 
+const NATIVE_FIELDS = new Set(['input', 'select', 'textarea']);
+const NOT_FIELDS = new Set(['ErrorMessage', 'Route', 'Link', 'FieldArray']);
+type Constraint = 'min' | 'max' | 'minLength' | 'maxLength' | 'pattern';
+const CONSTRAINTS: readonly Constraint[] = ['min', 'max', 'minLength', 'maxLength', 'pattern'];
+
 function extractForms(sourceFile: SourceFile, file: string): WebForm[] {
   const forms: WebForm[] = [];
-  for (const element of sourceFile.getDescendantsOfKind(SyntaxKind.JsxElement)) {
-    if (element.getOpeningElement().getTagNameNode().getText() !== 'form') continue;
+  const containers = sourceFile.getDescendantsOfKind(SyntaxKind.JsxElement).filter((element) => {
+    const tag = element.getOpeningElement().getTagNameNode().getText();
+    // Formik uses <Form>. A <Form> that only wraps a <form> is a provider, not a second form.
+    return tag === 'form' || (tag === 'Form' && !containsNativeForm(element));
+  });
+  for (const element of containers) {
     const fields: FormField[] = [];
     for (const node of jsxOpens(element)) {
       const tag = node.getTagNameNode().getText();
-      if (tag !== 'input' && tag !== 'select' && tag !== 'textarea') continue;
-      const declaredType = attributeValue(node, 'type');
+      const registered = registerCall(node);
+      const name = registered?.name ?? clean(attributeValue(node, 'name'));
+      const component = /^[A-Z]/.test(tag) && !NOT_FIELDS.has(tag) && tag !== 'Form';
+      if (!NATIVE_FIELDS.has(tag) && !(component && name)) continue;
+      const declaredType = clean(attributeValue(node, 'type'));
+      const as = clean(attributeValue(node, 'as'));
       const type =
-        tag === 'input' ? (declaredType && declaredType !== 'true' ? declaredType : 'text') : tag;
-      const label = labelFor(node, sourceFile);
+        tag === 'select' || tag === 'textarea'
+          ? tag
+          : (declaredType ?? (as && fieldTag(as)) ?? 'text');
+      const label = labelFor(node, sourceFile) ?? clean(attributeValue(node, 'label'));
       const field: FormField = {
-        name: clean(attributeValue(node, 'name')),
+        name,
         type,
-        required: isRequired(node),
+        required: isRequired(node) || Boolean(registered?.rules.required),
         file,
         line: node.getStartLineNumber(),
       };
       if (label) field.label = label;
-      assignOptional(field, 'min', attributeValue(node, 'min'));
-      assignOptional(field, 'max', attributeValue(node, 'max'));
-      assignOptional(field, 'minLength', attributeValue(node, 'minLength'));
-      assignOptional(field, 'maxLength', attributeValue(node, 'maxLength'));
-      assignOptional(field, 'pattern', attributeValue(node, 'pattern'));
+      for (const key of CONSTRAINTS) {
+        assignOptional(field, key, attributeValue(node, key) ?? registered?.rules[key]);
+      }
       fields.push(field);
     }
+    fields.sort((left, right) => left.line - right.line);
     forms.push({ file, line: element.getStartLineNumber(), fields });
   }
   return forms;
+}
+
+function containsNativeForm(element: Node): boolean {
+  return element
+    .getDescendantsOfKind(SyntaxKind.JsxElement)
+    .some((child) => child.getOpeningElement().getTagNameNode().getText() === 'form');
+}
+
+function fieldTag(value: string): string | undefined {
+  return NATIVE_FIELDS.has(value) ? value : undefined;
+}
+
+/** react-hook-form: `{...register('email', { required: true, minLength: 8 })}`. */
+function registerCall(
+  open: JsxOpen,
+): { name: string; rules: Partial<Record<Constraint | 'required', string>> } | undefined {
+  for (const attribute of open.getAttributes()) {
+    if (!Node.isJsxSpreadAttribute(attribute)) continue;
+    const call = attribute.getExpression();
+    if (!Node.isCallExpression(call)) continue;
+    if (!/(^|\.)register$/.test(call.getExpression().getText())) continue;
+    const [first, options] = call.getArguments();
+    if (!first || !Node.isStringLiteral(first)) continue;
+    const rules: Partial<Record<Constraint | 'required', string>> = {};
+    if (options && Node.isObjectLiteralExpression(options)) {
+      for (const key of ['required', ...CONSTRAINTS] as const) {
+        const value = ruleValue(options, key);
+        if (value !== undefined && value !== 'false') rules[key] = value;
+      }
+    }
+    return { name: first.getLiteralValue(), rules };
+  }
+  return undefined;
+}
+
+/** A rule is a plain value or `{ value, message }`. */
+function ruleValue(options: Node, key: string): string | undefined {
+  if (!Node.isObjectLiteralExpression(options)) return undefined;
+  const property = options.getProperty(key);
+  if (!property || !Node.isPropertyAssignment(property)) return undefined;
+  const value = property.getInitializer();
+  if (value && Node.isObjectLiteralExpression(value)) return ruleValue(value, 'value');
+  if (value && Node.isStringLiteral(value)) return value.getLiteralValue();
+  return value?.getText();
 }
 
 function extractNavigation(sourceFile: SourceFile, file: string): NavElement[] {
@@ -386,11 +444,7 @@ function clean(value: string | undefined): string | undefined {
   return value;
 }
 
-function assignOptional(
-  field: FormField,
-  key: 'min' | 'max' | 'minLength' | 'maxLength' | 'pattern',
-  value: string | undefined,
-): void {
+function assignOptional(field: FormField, key: Constraint, value: string | undefined): void {
   const cleaned = clean(value);
   if (cleaned) field[key] = cleaned;
 }

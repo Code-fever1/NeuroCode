@@ -27,7 +27,15 @@ export interface GenerationRequest {
   knownSymbols: readonly string[];
   onProgress?: (done: number, total: number) => void;
   batchSize?: number;
+  /** Batches sent at the same time. */
+  concurrency?: number;
   timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+export interface Batch {
+  label: string;
+  prompt: string;
 }
 
 export interface GenerationResult {
@@ -40,7 +48,10 @@ export interface GenerationResult {
   providerCalls: number;
 }
 
-const SYSTEM = 'You are NeuroCode, a test designer. Reply with JSON only. Never write code.';
+type Ask = (messages: LlmMessage[]) => Promise<string>;
+type BatchOutcome = Pick<GenerationResult, 'cases' | 'discarded' | 'repaired'>;
+
+export const SYSTEM = 'You are NeuroCode, a test designer. Reply with JSON only. Never write code.';
 
 /** Unit cases first, then integration cases (FR-17, FR-55). Output is validated data (FR-18). */
 export async function generateCases(request: GenerationRequest): Promise<GenerationResult> {
@@ -53,20 +64,77 @@ export async function generateCases(request: GenerationRequest): Promise<Generat
     contradictionCheck: 'skipped',
     providerCalls: 0,
   };
-  const ask = async (messages: LlmMessage[]) => {
+  const ask: Ask = async (messages) => {
     result.providerCalls += 1;
     const safe = messages.map((m) => ({ ...m, content: redactSecrets(m.content) }));
     return (
       await request.provider.complete({
         temperature: 0,
         timeoutMs: request.timeoutMs ?? 90_000,
+        signal: request.signal,
         messages: safe,
       })
     ).text;
   };
 
+  // Several batches run at once, but results keep the batch order so ids stay stable.
+  const batches = buildBatches(request);
+  const outcomes: BatchOutcome[] = [];
+  const failures = new Map<number, string>();
+  let next = 0;
+  let done = 0;
+  const attempt = async (index: number) => {
+    try {
+      outcomes[index] = await runBatch(batches[index], request, ask);
+      failures.delete(index);
+    } catch (err) {
+      failures.set(index, (err as Error).message);
+    }
+  };
+  const worker = async () => {
+    while (next < batches.length && !request.signal?.aborted) {
+      const index = next;
+      next += 1;
+      await attempt(index);
+      done += 1;
+      request.onProgress?.(done, batches.length);
+    }
+  };
+  await Promise.all(Array.from({ length: request.concurrency ?? 3 }, worker));
+  // Small accounts limit simultaneous requests, so what failed next to a success runs again alone.
+  if (outcomes.some(Boolean)) {
+    for (const index of [...failures.keys()]) {
+      if (!request.signal?.aborted) await attempt(index);
+    }
+  }
+  for (const [index, reason] of [...failures].sort(([a], [b]) => a - b)) {
+    result.failedBatches.push(`${batches[index].label}: ${reason}`);
+  }
+  if (request.signal?.aborted) throw new Error('Cancelled.');
+  for (const outcome of outcomes) {
+    if (!outcome) continue;
+    result.cases.push(...outcome.cases);
+    result.discarded.push(...outcome.discarded);
+    result.repaired ||= outcome.repaired;
+  }
+
+  const before = result.cases.length;
+  result.cases = dedupe(result.cases);
+  result.merged = before - result.cases.length;
+  number(result.cases);
+  await flagContradictions(request.requirements, result, ask);
+  return result;
+}
+
+/** The exact text of every request, before secrets are removed. Also used for the preview (FR-48). */
+export function buildBatches(
+  request: Pick<
+    GenerationRequest,
+    'elements' | 'categories' | 'integrations' | 'moduleContexts' | 'requirements' | 'batchSize'
+  >,
+): Batch[] {
   const size = request.batchSize ?? 5;
-  const batches: Array<{ label: string; prompt: string; requirements: Requirement[] }> = [];
+  const batches: Batch[] = [];
   for (let start = 0; start < request.elements.length; start += size) {
     const elements = request.elements.slice(start, start + size);
     const requirements = relevant(
@@ -75,7 +143,6 @@ export async function generateCases(request: GenerationRequest): Promise<Generat
     );
     batches.push({
       label: elements.map((e) => e.symbol).join(', '),
-      requirements,
       prompt: [
         loadPrompt('unit-cases', {
           categories: request.categories.map((c) => `"${c}"`).join(', '),
@@ -92,7 +159,6 @@ export async function generateCases(request: GenerationRequest): Promise<Generat
     const contexts = [...request.elements, ...(request.moduleContexts ?? [])];
     batches.push({
       label: integrations.map((i) => i.id).join(', '),
-      requirements,
       prompt: [
         loadPrompt('integration-cases'),
         requirementText(requirements),
@@ -107,32 +173,11 @@ export async function generateCases(request: GenerationRequest): Promise<Generat
       ].join('\n\n'),
     });
   }
-
-  let done = 0;
-  for (const batch of batches) {
-    try {
-      await runBatch(batch, request, result, ask);
-    } catch (err) {
-      result.failedBatches.push(`${batch.label}: ${(err as Error).message}`);
-    }
-    done += 1;
-    request.onProgress?.(done, batches.length);
-  }
-
-  const before = result.cases.length;
-  result.cases = dedupe(result.cases);
-  result.merged = before - result.cases.length;
-  number(result.cases);
-  await flagContradictions(request.requirements, result, ask);
-  return result;
+  return batches;
 }
 
-async function runBatch(
-  batch: { prompt: string; requirements: Requirement[] },
-  request: GenerationRequest,
-  result: GenerationResult,
-  ask: (messages: LlmMessage[]) => Promise<string>,
-): Promise<void> {
+async function runBatch(batch: Batch, request: GenerationRequest, ask: Ask): Promise<BatchOutcome> {
+  const result: BatchOutcome = { cases: [], discarded: [], repaired: false };
   const messages: LlmMessage[] = [
     { role: 'system', content: SYSTEM },
     { role: 'user', content: batch.prompt },
@@ -140,7 +185,7 @@ async function runBatch(
   const first = await ask(messages);
   const checked = check(first, request);
   result.cases.push(...checked.valid);
-  if (checked.invalid.length === 0) return;
+  if (checked.invalid.length === 0) return result;
 
   result.repaired = true;
   const problems = checked.invalid
@@ -160,6 +205,7 @@ async function runBatch(
       reason: item.reason,
     });
   }
+  return result;
 }
 
 function check(text: string, request: GenerationRequest) {
@@ -167,8 +213,7 @@ function check(text: string, request: GenerationRequest) {
   const invalid: Array<{ raw: unknown; reason: string }> = [];
   let cases: unknown;
   try {
-    const stripped = text.trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
-    cases = (JSON.parse(stripped) as { cases?: unknown }).cases;
+    cases = (parseJson(text) as { cases?: unknown }).cases;
   } catch {
     cases = undefined;
   }
@@ -221,6 +266,19 @@ function check(text: string, request: GenerationRequest) {
   return { valid, invalid };
 }
 
+/** Models often wrap JSON in a code fence or add a sentence around it. */
+function parseJson(text: string): unknown {
+  const stripped = text.trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
+  try {
+    return JSON.parse(stripped);
+  } catch (err) {
+    const start = stripped.indexOf('{');
+    const end = stripped.lastIndexOf('}');
+    if (start === -1 || end <= start) throw err;
+    return JSON.parse(stripped.slice(start, end + 1));
+  }
+}
+
 /** Same target, inputs, mocks and expected result, ignoring case and spacing (FR-20). */
 export function dedupe(cases: readonly TestCase[]): TestCase[] {
   const seen = new Set<string>();
@@ -254,7 +312,7 @@ function stable(value: unknown): string {
 async function flagContradictions(
   requirements: Requirement[],
   result: GenerationResult,
-  ask: (messages: LlmMessage[]) => Promise<string>,
+  ask: Ask,
 ): Promise<void> {
   const linked = result.cases.filter((c) => (c.requirements ?? []).length > 0);
   if (linked.length === 0) return;
@@ -272,7 +330,7 @@ async function flagContradictions(
         ].join('\n\n'),
       },
     ]);
-    const found = (JSON.parse(text) as { contradictions?: Array<{ id: string; reason: string }> })
+    const found = (parseJson(text) as { contradictions?: Array<{ id: string; reason: string }> })
       .contradictions;
     if (!Array.isArray(found)) throw new Error('No contradictions array.');
     for (const item of found) {

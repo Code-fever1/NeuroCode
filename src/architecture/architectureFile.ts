@@ -236,11 +236,23 @@ export function reportArchitecture(
 }
 
 function featureName(file: string): string {
-  const generic = new Set(['src', 'lib', 'app', 'pages', 'components', 'utils', 'hooks']);
-  const parts = file.split('/');
-  const base = parts.pop()!.replace(/\.[^.]+$/, '');
-  const folder = parts.reverse().find((p) => !generic.has(p) && !p.startsWith('('));
-  return folder ?? base;
+  // Route groups "(shop)" and placeholders "[id]" are folder syntax, not feature names.
+  const parts = file.split('/').filter((part) => !/^[([@].*[)\]]?$/.test(part));
+  const base = (parts[parts.length - 1] ?? file).replace(/\.[^.]+$/, '');
+  const generic = /^(index|page|layout|route|handler|service|app|main)$/i.test(base);
+  const folder = parts[parts.length - 2];
+  const topLevel = !folder || /^(src|app|pages|lib|components)$/i.test(folder);
+  const name = /^(layout|app|main)$/i.test(base)
+    ? 'app shell'
+    : generic
+      ? topLevel
+        ? 'home'
+        : folder
+      : topLevel
+        ? base
+        : folder;
+  const readable = name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_]+/g, ' ');
+  return readable.charAt(0).toUpperCase() + readable.slice(1).toLowerCase();
 }
 
 function words(text: string): string[] {

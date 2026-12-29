@@ -37,4 +37,30 @@ describe('redactSecrets', () => {
       'stored [REDACTED] here',
     );
   });
+
+  it('hides secrets written in source code and leaves ordinary code readable', () => {
+    const secrets = [
+      'const password = "hunter2";',
+      "const apiKey = 'hunter2';",
+      '{"password":"hunter2"}',
+      'AWS_SECRET_ACCESS_KEY="hunter2"',
+      'db_password: hunter2',
+      'redis://:hunter2@localhost',
+      'const t = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";',
+      'AKIAIOSFODNN7EXAMPLE',
+      '-----BEGIN PRIVATE KEY-----\nhunter2\n-----END PRIVATE KEY-----',
+    ];
+    for (const line of secrets) {
+      expect(redactSecrets(line), line).toContain('[REDACTED]');
+      expect(redactSecrets(line), line).not.toMatch(/hunter2|ghp_abc|AKIAIOS/);
+    }
+    for (const line of [
+      'function login(password: string, token: string) {}',
+      'const token = req.headers.token;',
+      'password: { minLength: 8 }',
+      'if (password === undefined) return;',
+    ]) {
+      expect(redactSecrets(line)).toBe(line);
+    }
+  });
 });

@@ -1,5 +1,4 @@
-import ts from 'typescript';
-import { Project } from 'ts-morph';
+import { Project, ts } from 'ts-morph';
 import { extractUnits, ExtractedUnit } from '../scanner/extractUnits';
 import { firstSyntaxError } from '../scanner/syntax';
 

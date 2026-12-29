@@ -13,6 +13,7 @@ import {
   saveProjectDetails,
 } from '../architecture/architectureFile';
 import { architectureReport } from '../generation/pipeline';
+import { count } from '../shared/describe';
 import { FlowHost } from './host';
 
 /**
@@ -38,29 +39,45 @@ export function prepareArchitecture(host: FlowHost): { ok: boolean; message: str
     saveArchitecture(root, generateArchitecture(inventory, loaded.file.features));
   }
   const report = architectureReport(root, inventory)!;
+  const unknown = report.unverifiedUnits.length + report.unverifiedIntegrations.length;
+  const missing = report.notInArchitectureFile.length;
   return {
     ok: true,
     message: [
-      `Architecture file: ${report.unverifiedUnits.length} unverified units`,
-      `${report.unverifiedIntegrations.length} unverified integrations`,
-      `${report.notInArchitectureFile.length} units not in the file`,
-      `${report.uncoveredUnits.length + report.uncoveredIntegrations.length} uncovered entries.`,
-    ].join(', '),
+      'This file lists the parts of your project and how they work together.',
+      unknown > 0
+        ? `${count(unknown, 'entry').replace('entrys', 'entries')} not found in the code.`
+        : '',
+      missing > 0 ? `${count(missing, 'function')} missing from the file.` : '',
+    ]
+      .filter(Boolean)
+      .join(' '),
   };
+}
+
+/** Creates the file when there is none and leaves the review to the dashboard. */
+export async function showArchitecture(host: FlowHost): Promise<void> {
+  const prepared = prepareArchitecture(host);
+  await host.report(
+    prepared.ok
+      ? 'Check that these are the parts of your project, then confirm.'
+      : prepared.message,
+    prepared.ok ? 'info' : 'warning',
+  );
 }
 
 export async function reviewArchitecture(host: FlowHost): Promise<void> {
   const prepared = prepareArchitecture(host);
   if (!prepared.ok) {
-    void vscode.window.showWarningMessage(`NeuroCode: ${prepared.message}`);
+    await host.report(prepared.message, 'warning');
     if (!host.workspaceRoot || !fs.existsSync(architecturePath(host.workspaceRoot))) return;
   }
   const document = await vscode.workspace.openTextDocument(architecturePath(host.workspaceRoot!));
   await vscode.window.showTextDocument(document, { preview: false });
-  await host.report(prepared.message);
+  if (prepared.ok) await host.report(`${prepared.message} Check it, then confirm.`, 'info', true);
   if (!prepared.ok) return;
   void vscode.window
-    .showInformationMessage(`NeuroCode: ${prepared.message} Review it, then confirm.`, 'Confirm')
+    .showInformationMessage(`NeuroCode: ${prepared.message} Check it, then confirm.`, 'Confirm')
     .then((choice) => (choice ? confirmCurrentArchitecture(host) : undefined));
 }
 
@@ -69,9 +86,9 @@ export async function confirmCurrentArchitecture(host: FlowHost): Promise<void> 
   if (!root) return;
   try {
     confirmArchitecture(root, path.basename(root));
-    await host.report('Architecture file confirmed.');
+    await host.report('Architecture confirmed.', 'success');
   } catch (err) {
-    void vscode.window.showWarningMessage(`NeuroCode: ${(err as Error).message}`);
+    await host.report((err as Error).message, 'warning');
   }
 }
 
@@ -104,5 +121,5 @@ export async function recordProjectDetails(host: FlowHost): Promise<void> {
     modules: list(modules),
     constraints: list(constraints),
   });
-  await host.report('Project details saved to .neurocode/project.json.');
+  await host.report('Project details saved.', 'success');
 }

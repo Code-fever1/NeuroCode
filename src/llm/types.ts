@@ -10,6 +10,8 @@ export interface LlmRequest {
   jsonSchema?: object;
   /** Generation batches need longer than the connection test. */
   timeoutMs?: number;
+  /** Set when the user can cancel the request. */
+  signal?: AbortSignal;
 }
 
 export interface LlmResponse {

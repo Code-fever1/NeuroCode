@@ -70,7 +70,6 @@ export function buildInventoryTree(inventory: Inventory): InventoryTreeNode[] {
     {
       id: 'pages',
       label: `Pages (${pages.length})`,
-      description: `${pages.length}`,
       children: pages,
     },
   ];
@@ -78,7 +77,6 @@ export function buildInventoryTree(inventory: Inventory): InventoryTreeNode[] {
     nodes.push({
       id: 'navigation',
       label: `Navigation (${sharedNavigation.length})`,
-      description: `${sharedNavigation.length}`,
       children: sharedNavigation.map((item, index) => ({
         id: `shared-nav:${item.file}:${item.line}:${index}`,
         label:
@@ -95,7 +93,6 @@ export function buildInventoryTree(inventory: Inventory): InventoryTreeNode[] {
     nodes.push({
       id: 'endpoints',
       label: `API endpoints (${inventory.endpoints.length})`,
-      description: `${inventory.endpoints.length}`,
       children: inventory.endpoints.map((endpoint) => ({
         id: `endpoint:${endpoint.method} ${endpoint.path}:${endpoint.file}`,
         editKey: endpointKey(endpoint),
@@ -113,15 +110,13 @@ export function buildInventoryTree(inventory: Inventory): InventoryTreeNode[] {
   }
   nodes.push({
     id: 'units',
-    label: `Units (${units.length})`,
-    description: `${units.length}`,
+    label: `Functions (${units.length})`,
     children: units,
   });
   if (inventory.skipped.length > 0) {
     nodes.push({
       id: 'skipped',
       label: `Skipped (${inventory.skipped.length})`,
-      description: `${inventory.skipped.length}`,
       children: inventory.skipped.map((item) => ({
         id: `skipped:${item.file}:${item.line}`,
         label: item.file,
