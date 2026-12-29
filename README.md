@@ -2,9 +2,9 @@
 
 NeuroCode is a Visual Studio Code extension for students, freelancers, and small teams who ship React or Next.js applications and Express or OpenAPI APIs without a dedicated QA person. It detects the project, inventories the unit-testable code, and is being built to propose positive, negative, and boundary unit tests, plus integration tests for modules that work together, then run the approved cases with Vitest inside the editor.
 
-Phase 1 does not drive a browser and does not run end-to-end or system tests. The approved scope is Software Requirements Specification version 1.9 (29 November 2026), group F26SE041, University of Central Punjab.
+Phase 1 does not drive a browser and does not run end-to-end or system tests. The approved scope is Software Requirements Specification version 2.2 (3 December 2026), group F26SE041, University of Central Punjab.
 
-This repository version is **0.0.6**. It contains the work the SRS describes as Sprints 1 to 3, most of Sprint 4, and Sprints 5 and 6. The SRS reserves `v0.1.0` for the Sprint 8 mid-term release, so this package is not that release.
+This repository version is **0.0.7**. It contains the work the SRS describes as Sprints 1 to 6, and the review and privacy work of Sprint 7. The SRS reserves `v0.1.0` for the Sprint 8 mid-term release, so this package is not that release.
 
 The commits on `main` before 4 October 2026 are an early scaffold. That scaffold included a browser and HTTP runner. SRS v1.9 removed browser and end-to-end testing from Phase 1. Those runners are not part of this version.
 
@@ -26,7 +26,7 @@ Repository: https://github.com/Code-fever1/NeuroCode
 - Activity-bar **NeuroCode** icon and the inventory tree.
 - Command palette: Scan Project, Generate Test Cases, Run Approved Tests, Rerun Failed Tests, Open Dashboard, Export Report, Configure LLM Provider, Remove LLM API Key, Test LLM Connection.
 - Status bar text: Idle, Scanning, Generating, Running, and Completed with n failures. Scan and the later-sprint commands move the status. A completed test run, which is what sets the failure count, arrives with the Vitest runner in Sprint 9.
-- React dashboard in an editor tab. It follows the VS Code light, dark, and high-contrast theme variables, restores the last tab (Overview, Inventory, Architecture, Test cases, or Provider), and loads no remote scripts.
+- React dashboard in an editor tab. It follows the VS Code light, dark, and high-contrast theme variables, restores the last tab (Home, Code found, Architecture, Requirements, Test cases, or AI model), and loads no remote scripts.
 - Project-type detection for Next.js, React with Vite, Express, and an OpenAPI document, including a workspace that contains one web folder and one API folder. The setting `neurocode.projectTypeOverride` replaces detection for a single-project workspace. An unsupported folder gets a warning that names the override setting.
 - LLM provider settings for a cloud model or a local OpenAI-compatible model (the local default is Ollama at `http://127.0.0.1:11434/v1`). The API key is stored in VS Code Secret Storage. It is not a setting, and it is not written into `.neurocode/` or the dashboard state. Empty and whitespace-only keys are rejected. A key can be removed.
 - Web scanner for a React or Next.js project: App Router pages (route groups and dynamic segments), Pages Router pages, React Router `<Route path>`, forms and field constraints, links and buttons, and exported functions, hooks, validators, and utilities with signatures and call dependencies.
@@ -43,14 +43,19 @@ Added for Sprints 5 and 6 (details and limits in `docs/backlog/sprint-5-6-status
 - Requirements typed or attached (`.md`, `.txt`), with clarification questions.
 - Grounded unit and integration test cases saved to `.neurocode/plans/draft.json`, validated, repaired once, de-duplicated, and marked when unverified or contradicting a requirement.
 
+Added in 0.0.7 (Sprint 7, details in `docs/backlog/sprint-7-status.md`):
+
+- Review of each case: confirm the expected result, approve, reject, edit, add, copy or delete.
+- A preview of what is sent, `.neurocodeignore`, and the setting `neurocode.privacyMode`.
+
 ## What is not in this version
 
-Run Approved Tests, Rerun Failed Tests, and Export Report are registered and explain which later sprint implements them. Nothing runs Vitest on the project under test yet. Also not started: the review and approval screen, the coverage matrix, the results view, reports, and the pilot. The ordered list is `docs/backlog/product-backlog.md`.
+Run Approved Tests, Rerun Failed Tests, and Export Report are registered and explain which later sprint implements them. Nothing runs Vitest on the project under test yet. Also not started: the coverage matrix, the results view, reports, and the pilot. The ordered list is `docs/backlog/product-backlog.md`.
 
 ## Requirements
 
-- VS Code 1.90 or newer. The extension tests on this machine used the stable build 1.148.0. The `engines.vscode` range will be narrowed to the three most recent stable releases at the Sprint 14 release (NFR-28).
-- Node.js 20 or newer.
+- VS Code 1.90 or newer. The extension tests on this machine used the stable build 1.151.1. The `engines.vscode` range will be narrowed to the three most recent stable releases at the Sprint 14 release (NFR-28).
+- Node.js 22 or newer to develop and test the extension.
 
 ## Run it from source
 
@@ -81,13 +86,14 @@ Search settings for **NeuroCode**.
 | `neurocode.model`               | `gpt-4o-mini`               | Cloud model id                                                    |
 | `neurocode.localBaseUrl`        | `http://127.0.0.1:11434/v1` | Local OpenAI-compatible base URL                                  |
 | `neurocode.localModel`          | `llama3.2`                  | Local model id                                                    |
+| `neurocode.privacyMode`         | `false`                     | Send names, types and requirements only, never source code        |
 | `neurocode.projectTypeOverride` | empty                       | Types to use instead of detection, for a single-project workspace |
 
-There is no setting for the API key. **NeuroCode: Configure LLM Provider** asks for it in a masked input and stores it with Secret Storage under `neurocode.llm.apiKey`. **NeuroCode: Remove LLM API Key** deletes it. **NeuroCode: Test LLM Connection** reports success or a clear error. With no key and the cloud provider, the message asks you to add a key or switch to a local model. Connection errors are passed through redaction so the key is not shown.
+There is no setting for the API key. **NeuroCode: Configure LLM Provider** asks for it in a masked input and stores it with Secret Storage, together with the service it belongs to. It is not sent to any other address. **NeuroCode: Remove LLM API Key** deletes it. **NeuroCode: Test LLM Connection** reports success or a clear error. Connection errors are passed through redaction so the key is not shown.
 
 ## Privacy
 
-Scanning, the inventory, the dashboard, and the tree stay on the machine. The API key is not written to settings, logs, plans, or `.neurocode/`. **Generate Test Cases** sends the selected source snippets and requirements to the configured model, with secrets redacted, and asks first when the model is a cloud one. A local model keeps generation off the network. A payload preview, `.neurocodeignore` and a privacy mode are Sprint 7. The first-run walkthrough is Sprint 14 (US-27).
+Scanning, the inventory, the dashboard, and the tree stay on the machine. The API key is not written to settings, logs, plans, or `.neurocode/`. **Generate Test Cases** sends the selected source snippets and requirements to the configured model, with secrets redacted, and asks first when the model is a cloud one. A local model keeps generation off the network. **Show What Is Sent to the AI** shows the exact text first, files listed in `.neurocodeignore` are never sent, and `neurocode.privacyMode` leaves out all source code. The first-run walkthrough is Sprint 14 (US-27).
 
 ## Tests
 
@@ -113,20 +119,20 @@ Coverage for the scanner, schema, LLM, and redaction modules is reported against
 
 ## Traceability
 
-| ID                          | Status      | Code                                                                                         | Tests                                                                                                          |
-| --------------------------- | ----------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| EN-01                       | Done        | `docs/research/`                                                                             | The survey figures are the SRS counts. There is no executable test.                                            |
-| EN-02                       | Done        | `docs/architecture/`, `schemas/`, `src/schema/validate.ts`                                   | `test/unit/schema.test.ts`                                                                                     |
-| EN-03                       | Done        | `CONTRIBUTING.md`, `.github/`, ESLint, Prettier, strict TypeScript, `fixtures/`              | CI workflow. Branch protection is an admin step: `docs/backlog/admin-steps.md`.                                |
-| EN-04                       | Done        | `src/spikes/`, `src/llm/structuredOutput.ts`, `docs/spikes/`                                 | `test/unit/astSpike.test.ts`, `test/integration/vitestSpike.test.ts`, `test/integration/providerChain.test.ts` |
-| US-01 / FR-01, FR-02        | Done        | `src/extension/extension.ts`, `src/extension/statusText.ts`                                  | `test/unit/shell.test.ts`, `test/extension/extension.test.ts`                                                  |
-| US-02 / FR-03, FR-04        | Done        | `webview/`, `src/panel/`                                                                     | `test/unit/shell.test.ts` (messages, CSP, state). Extension test opens the dashboard.                          |
-| US-03 / FR-06, FR-07        | Done        | `src/scanner/detectProjectType.ts`                                                           | `test/unit/detectProjectType.test.ts`, extension test on NC-Shop                                               |
-| US-08 / FR-45, FR-46        | Done        | `src/llm/providerSettings.ts`, `src/extension/session.ts`, `src/security/redactSecrets.ts`   | `test/unit/redactSecrets.test.ts`, `test/integration/providerChain.test.ts`, extension Secret Storage test     |
-| US-04 / FR-08, FR-09, FR-61 | In progress | `src/scanner/webScanner.ts`, `src/scanner/extractUnits.ts`                                   | `test/unit/webScanner.test.ts`, `test/unit/extractUnits.test.ts`                                               |
-| US-07 / FR-13, FR-14        | In progress | `src/scanner/inventory.ts`, `src/scanner/inventoryTree.ts`, `src/extension/inventoryView.ts` | `test/unit/inventory.test.ts`, tree assertions in `test/unit/webScanner.test.ts`                               |
+| ID                          | Status | Code                                                                                         | Tests                                                                                                          |
+| --------------------------- | ------ | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| EN-01                       | Done   | `docs/research/`                                                                             | The survey figures are the SRS counts. There is no executable test.                                            |
+| EN-02                       | Done   | `docs/architecture/`, `schemas/`, `src/schema/validate.ts`                                   | `test/unit/schema.test.ts`                                                                                     |
+| EN-03                       | Done   | `CONTRIBUTING.md`, `.github/`, ESLint, Prettier, strict TypeScript, `fixtures/`              | CI workflow. Branch protection is an admin step: `docs/backlog/admin-steps.md`.                                |
+| EN-04                       | Done   | `src/spikes/`, `src/llm/structuredOutput.ts`, `docs/spikes/`                                 | `test/unit/astSpike.test.ts`, `test/integration/vitestSpike.test.ts`, `test/integration/providerChain.test.ts` |
+| US-01 / FR-01, FR-02        | Done   | `src/extension/extension.ts`, `src/extension/statusText.ts`                                  | `test/unit/shell.test.ts`, `test/extension/extension.test.ts`                                                  |
+| US-02 / FR-03, FR-04        | Done   | `webview/`, `src/panel/`                                                                     | `test/unit/shell.test.ts` (messages, CSP, state). Extension test opens the dashboard.                          |
+| US-03 / FR-06, FR-07        | Done   | `src/scanner/detectProjectType.ts`                                                           | `test/unit/detectProjectType.test.ts`, extension test on NC-Shop                                               |
+| US-08 / FR-45, FR-46        | Done   | `src/llm/providerSettings.ts`, `src/extension/session.ts`, `src/security/redactSecrets.ts`   | `test/unit/redactSecrets.test.ts`, `test/integration/providerChain.test.ts`, extension Secret Storage test     |
+| US-04 / FR-08, FR-09, FR-61 | Done   | `src/scanner/webScanner.ts`, `src/scanner/extractUnits.ts`                                   | `test/unit/webScanner.test.ts`, `test/unit/extractUnits.test.ts`                                               |
+| US-07 / FR-13, FR-14        | Done   | `src/scanner/inventory.ts`, `src/scanner/inventoryTree.ts`, `src/extension/inventoryView.ts` | `test/unit/inventory.test.ts`, tree assertions in `test/unit/webScanner.test.ts`                               |
 
-Sprints 5 and 6 (US-05, US-06, US-34, US-35, US-09, US-10) are code complete and not yet merged; see `docs/backlog/sprint-5-6-status.md`. Later stories are not started. `docs/backlog/sprint-plan.md` is the full plan.
+Sprints 5 and 6 (US-05, US-06, US-34, US-35, US-09, US-10) are merged; see `docs/backlog/sprint-5-6-status.md`. Sprint 7 is described in `docs/backlog/sprint-7-status.md`. Later stories are not started. `docs/backlog/sprint-plan.md` is the full plan.
 
 ## Fixture projects
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.7
+
+- New dashboard: numbered steps on the Home tab, readable architecture and requirements pages, search, plain-language texts, progress with a Stop button.
+- Review of test cases (US-11, US-12): confirm the expected result, approve, reject, edit, add, copy, delete, and approve all checked cases at once.
+- Privacy (US-24): a preview of the exact text that is sent, `.neurocodeignore`, and a mode that never sends source code.
+- Choosing an AI model now offers OpenRouter, OpenAI, another service or a local model, and asks for the address and model name. The API key is sent only to the service it was entered for.
+- Generation sends up to three requests at a time, asks again when a service is busy, and explains failures in plain words.
+- The scanner reads fields of react-hook-form, Formik and other named field components.
+- Fixed: the installed package did not start, because one library was missing from it.
+- Fixed: secrets written in quotes were not redacted; a request handler case could have no input; the Vitest spike found no file on Windows; the test tool did not start current VS Code on macOS; the package contained document folders.
+- Updated ts-morph and fast-uri. `npm audit --omit=dev` reports no known vulnerability.
+
 ## 0.0.6
 
 - Added OpenAPI and Express scanning, manual inventory changes, the adapter registry and the architecture file workflow (Sprint 5).
